@@ -1,0 +1,19 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: spring-agent-kit-demo
+  ai:
+    openai:
+      # 任何 OpenAI 兼容服务都可以：OpenAI 官方、DeepSeek、OpenRouter、通义千问兼容模式、本地 Ollama/vLLM 等
+      base-url: ${OPENAI_BASE_URL:https://api.openai.com}
+      api-key: ${OPENAI_API_KEY:sk-not-configured}
+      chat:
+        options:
+          model: ${OPENAI_MODEL:gpt-4o-mini}
+
+spring-agent-kit:
+  system-prompt: 你是一个乐于助人的 AI 助手，请用简洁清晰的中文回答问题。
+  ui:
+    title: Spring Agent Kit Demo

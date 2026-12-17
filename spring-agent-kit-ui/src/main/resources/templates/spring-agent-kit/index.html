@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title th:text="${title}">Spring Agent Kit</title>
+    <link rel="stylesheet" th:href="@{/spring-agent-kit/agent.css}">
+</head>
+<body>
+<div class="sak-shell" id="sak-app" th:attr="data-api=${apiPath}">
+    <header class="sak-header">
+        <div class="sak-brand">
+            <span class="sak-logo" aria-hidden="true">A</span>
+            <span class="sak-title" th:text="${title}">Spring Agent Kit</span>
+        </div>
+        <span class="sak-status" id="sak-status">就绪</span>
+    </header>
+
+    <main class="sak-messages" id="sak-messages" aria-live="polite">
+        <div class="sak-welcome" id="sak-welcome">
+            <h1>有什么可以帮你？</h1>
+            <p>这个页面由 <code>spring-agent-kit</code> 自动注入，直接复用当前 Spring Boot 应用的端口与登录态。</p>
+        </div>
+    </main>
+
+    <form class="sak-composer" id="sak-form" autocomplete="off">
+        <textarea id="sak-input" rows="1" placeholder="输入消息，Enter 发送，Shift + Enter 换行" aria-label="消息"></textarea>
+        <button type="submit" id="sak-send">发送</button>
+    </form>
+</div>
+<script th:src="@{/spring-agent-kit/agent.js}" defer></script>
+</body>
+</html>
