@@ -40,7 +40,8 @@ aside strong { font-size:16px; letter-spacing:-.45px }
 .search input::-webkit-search-cancel-button,.search input::-webkit-search-decoration,.search input::-webkit-search-results-button,.search input::-webkit-search-results-decoration { -webkit-appearance:none; appearance:none; display:none }
 #clear-query { padding:4px; border-radius:50%; color:var(--muted) }
 #clear-query svg { width:14px; height:14px }
-aside section { flex:1; overflow:auto; padding:3px }
+aside section { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; padding:3px }
+#sessions { flex:1; min-height:0; width:100%; overflow-y:auto; overflow-x:hidden }
 #sessions button { width:100%; display:block; text-align:left; padding:10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 #sessions small { margin-left:6px }
 #sessions .active { background:var(--tint); color:var(--accent); font-weight:550 }
@@ -166,8 +167,9 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-of
 .sak-select-option svg { width:15px; height:15px; color:var(--accent) }
 .sak-select-option.active { background:var(--line) }
 .sak-select-option[aria-selected=true] { color:var(--accent); font-weight:600 }
-aside section>.sak-select { display:flex; width:100%; margin-bottom:6px }
+aside section>.sak-select { display:flex; flex:none; width:100%; margin-bottom:6px }
 aside section>.sak-select .sak-select-trigger { width:100%; justify-content:space-between; padding:8px 10px }
+aside section>#more { flex:none }
 main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600; font-size:14px }
 #composer .sak-select-trigger { color:var(--muted) }
 

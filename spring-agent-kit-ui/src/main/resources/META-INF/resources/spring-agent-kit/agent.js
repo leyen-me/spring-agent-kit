@@ -8,6 +8,26 @@
   const messages = el('sak-messages');
   const api = app.dataset.api.replace(/\/chat$/, '');
   const key = 'sak:' + api + ':';
+  const pageBase = api.replace(/\/api$/, '');
+  const sessionIdPattern = /^[a-f0-9-]{36}$/i;
+  function updateUrl(item) {
+    const id = item?.id ? String(item.id) : '';
+    const path = pageBase + (id ? '/c/' + encodeURIComponent(id) : '');
+    try {
+      history.replaceState(null, '', path + location.search);
+    } catch {
+      try {
+        history.replaceState(null, '', '#' + (id ? encodeURIComponent(id) : ''));
+      } catch { /* Restricted document URL such as file://; keep current URL. */ }
+    }
+  }
+  function currentRouteSessionId() {
+    const match = location.pathname.match(/\/c\/([0-9a-fA-F-]{36})\/?$/);
+    if (match && sessionIdPattern.test(match[1])) return {id:match[1], fromPath:true};
+    const hash = location.hash.replace(/^#/, '');
+    if (sessionIdPattern.test(hash)) return {id:hash, fromPath:false};
+    return null;
+  }
   function create(tag, text, className) {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -861,7 +881,7 @@
       renderFiles();
     }
     main.classList.toggle('empty', !session);
-    history.replaceState(null, '', location.pathname + location.search + (session ? '#' + encodeURIComponent(session.id) : ''));
+    updateUrl(session);
     if (mobile.matches) sidebar(false);
     el('title').textContent = session?.title || '';
     if (session) {
@@ -1368,8 +1388,9 @@
       reasoning = 'none';
       renderReasoning();
       updateVision();
-      const id = location.hash.slice(1);
-      const item = /^[a-f0-9-]{36}$/i.test(id) ? await request('/sessions/' + id) : null;
+      const route = currentRouteSessionId();
+      if (route && !route.fromPath) updateUrl({id:route.id});
+      const item = route ? await request('/sessions/' + encodeURIComponent(route.id)) : null;
       select(item);
       notice();
     } catch (error) {

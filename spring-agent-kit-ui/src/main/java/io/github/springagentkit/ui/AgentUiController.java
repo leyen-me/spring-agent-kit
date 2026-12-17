@@ -2,7 +2,9 @@ package io.github.springagentkit.ui;
 
 import java.io.IOException;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import io.github.springagentkit.core.AgentService;
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,6 +20,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.server.ResponseStatusException;
@@ -33,6 +36,9 @@ public class AgentUiController {
 	private static final Logger logger = LoggerFactory.getLogger(AgentUiController.class);
 
 	private static final long SSE_TIMEOUT_MILLIS = 180_000L;
+
+	private static final Pattern SESSION_ID = Pattern.compile(
+			"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
 
 	private final Set<SseEmitter> subscribers = ConcurrentHashMap.newKeySet();
 
@@ -62,6 +68,25 @@ public class AgentUiController {
 		users.currentUser(request);
 		response.setHeader("Cache-Control", "no-store");
 		return index(model);
+	}
+
+	@GetMapping({ "${spring-agent-kit.ui.path:/agent}/c/{id}", "${spring-agent-kit.ui.path:/agent}/c/{id}/" })
+	public String session(@PathVariable("id") String id, Model model, HttpServletRequest request,
+			HttpServletResponse response) {
+		validateSessionId(id);
+		return index(model, request, response);
+	}
+
+	private static void validateSessionId(String id) {
+		if (id == null || id.length() != 36 || !SESSION_ID.matcher(id).matches()) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
+		try {
+			UUID.fromString(id);
+		}
+		catch (IllegalArgumentException ex) {
+			throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		}
 	}
 
 	public String index(Model model) {

@@ -8,6 +8,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import io.github.springagentkit.core.AgentChannel;
 import io.github.springagentkit.core.AgentEngine;
@@ -103,6 +104,34 @@ class SessionControllerTest {
 				context.close();
 				assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
 			}
+		}
+	}
+
+	@Test
+	void pathBasedSessionRoutesServeSpaAndValidateIds() throws Exception {
+		String sessionId = UUID.randomUUID().toString();
+		for (String path : List.of("/agent", "/agent/", "/agent/c/" + sessionId, "/agent/c/" + sessionId + "/")) {
+			var response = client.send(
+					HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertThat(response.statusCode()).as(path).isEqualTo(200);
+			assertThat(response.headers().firstValue("Cache-Control")).as(path).hasValueSatisfying(
+					value -> assertThat(value).contains("no-store"));
+			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"");
+		}
+		HttpClient anonymous = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+		var scoped = anonymous.send(
+				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/agent/c/" + sessionId)).build(),
+				HttpResponse.BodyHandlers.ofString());
+		assertThat(scoped.statusCode()).isEqualTo(200);
+		assertThat(scoped.headers().firstValue("Set-Cookie").orElseThrow())
+				.contains("HttpOnly", "SameSite=Lax", "Path=/agent", "Max-Age=2592000");
+
+		for (String invalid : List.of("/agent/c/not-a-uuid", "/agent/c/" + sessionId + "0", "/agent/c/zzzzzzzz-zzzz-zzzz-zzzz-zzzzzzzzzzzz")) {
+			var response = client.send(
+					HttpRequest.newBuilder(URI.create("http://localhost:" + port + invalid)).build(),
+					HttpResponse.BodyHandlers.ofString());
+			assertThat(response.statusCode()).as(invalid).isEqualTo(404);
 		}
 	}
 

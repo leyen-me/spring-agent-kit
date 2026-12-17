@@ -24,6 +24,34 @@
   const mobile = matchMedia('(max-width:760px)').matches;
   const field = byId('sak-input');
   const enter = isComposing => field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',isComposing}));
+  if (window.__ROUTE_TEST__) {
+    const sessionId = '00000000-0000-0000-0000-000000000001';
+    await until(() => !document.querySelector('main').classList.contains('empty')
+      && byId('title').textContent === 'Example', 'Session route did not load');
+    if (window.__ROUTE_TEST__ === 'legacy') {
+      assert(location.pathname === '/agent/c/' + sessionId && location.hash === '',
+        'Legacy hash should migrate to the session path');
+    } else {
+      assert(location.pathname === '/agent/c/' + sessionId, 'Direct session route should preserve its path');
+    }
+    assert(byId('agents').value === 'demo', 'Routed session should restore its agent');
+    if (window.__ROUTE_TEST__ === 'direct') {
+      connection.emit(1, 'user', {text:'Fork me'});
+      connection.emit(2, 'done', {text:'Answer'});
+      const actions = document.querySelector('article:last-child .message-actions').querySelectorAll('.msg-action');
+      assert(actions.length === 2, 'Fork action missing');
+      actions[1].click();
+      await until(() => location.pathname === '/agent/c/00000000-0000-0000-0000-000000000002',
+        'Fork should update the session route');
+    }
+    if (mobile) byId('show-nav').click();
+    byId('new').click();
+    await until(() => location.pathname === '/agent' && location.hash === '', 'New chat should return to base route');
+    assert(document.querySelector('main').classList.contains('empty'), 'New chat should show empty state');
+    assert(!document.body.dataset.error, 'Console errors');
+    document.body.dataset.test = 'passed';
+    return;
+  }
   await until(() => byId('reasoning').options.length > 0 && byId('sessions').childNodes.length > 0, 'UI did not initialize');
   assert(byId('suggestions').children.length === 3, 'Missing suggestions');
   assert(byId('theme').previousElementSibling?.classList.contains('sak-select'), 'Missing custom select wrapper');
@@ -225,11 +253,13 @@
   await tick();
   assert(byId('reasoning').value === 'low', 'Selected session reasoning should be restored');
   assert(byId('models').value === 'offline', 'Selected session model should be restored');
+  assert(location.pathname === '/agent/c/' + sessionState.id, 'Selecting a session should update the URL path');
 
   if (mobile) byId('show-nav').click();
   byId('new').click();
   await tick();
   assert(byId('reasoning').value === 'low', 'New chat should keep last selected reasoning level');
+  assert(location.pathname === '/agent' && location.hash === '', 'New chat should return to the base path');
   field.value = '再次';
   field.dispatchEvent(new Event('input'));
   const createCount = count('/sessions');
@@ -240,6 +270,7 @@
   const lastMessage = requests.filter(([url]) => url.endsWith('/messages')).pop();
   assert(JSON.parse(lastCreate[2]).reasoningLevel === 'low', 'New chat payload should include selected reasoning level');
   assert(JSON.parse(lastMessage[2]).reasoningLevel === 'low', 'Message payload should include selected reasoning level');
+  assert(location.pathname === '/agent/c/' + sessionState.id, 'Creating a session should update the URL path');
   await tick();
 
   if (mobile) {
@@ -314,6 +345,41 @@
   assert(byId('bottom').hidden, 'New chat should hide scroll-to-bottom button');
   assert(scroller.scrollTop === 0, 'New chat should reset message scroll position');
   assert(document.querySelector('main').classList.contains('empty'), 'New chat should enter empty state');
+  assert(location.pathname === '/agent' && location.hash === '', 'New chat should return to the base path');
+
+  if (mobile) byId('show-nav').click();
+  const sidebarSection = document.querySelector('aside section');
+  const sessionsList = byId('sessions');
+  const filterField = byId('filter').previousElementSibling;
+  const more = byId('more');
+  assert(getComputedStyle(sidebarSection).overflowY === 'hidden', 'Sidebar list area should not scroll');
+  assert(['auto','scroll'].includes(getComputedStyle(sessionsList).overflowY), 'Session list should be the scroll container');
+  assert(filterField.parentElement === sidebarSection && more.parentElement === sidebarSection
+    && !sessionsList.contains(more), 'Filter and load-more should sit outside the scrolling list');
+  const extraRows = [];
+  for (let i = 0; i < 50; i++) {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.textContent = 'Session ' + i;
+    sessionsList.append(row);
+    extraRows.push(row);
+  }
+  const moreWasHidden = more.hidden;
+  more.hidden = false;
+  await tick();
+  const filterTop = filterField.getBoundingClientRect().top;
+  const moreTop = more.getBoundingClientRect().top;
+  assert(sessionsList.scrollHeight > sessionsList.clientHeight, 'Session list should overflow');
+  sessionsList.scrollTop = 120;
+  sessionsList.dispatchEvent(new Event('scroll'));
+  await tick();
+  assert(sessionsList.scrollTop > 0, 'Session list should scroll independently');
+  assert(Math.abs(filterField.getBoundingClientRect().top - filterTop) < 1,
+    'Filter selector should remain fixed while sessions scroll');
+  assert(Math.abs(more.getBoundingClientRect().top - moreTop) < 1,
+    'Load-more button should remain fixed below the scrollable list');
+  extraRows.forEach(row => row.remove());
+  more.hidden = moreWasHidden;
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

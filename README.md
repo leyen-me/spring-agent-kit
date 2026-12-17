@@ -78,6 +78,14 @@ spring-agent-kit:
 http://localhost:{你的应用端口}/agent
 ```
 
+指定会话的页面路径为：
+
+```
+http://localhost:{你的应用端口}/agent/c/{sessionId}
+```
+
+两个地址都由同一个内置页面提供。应用配置了上下文路径或自定义 `spring-agent-kit.ui.path` 时，请在这些地址前加上对应前缀。旧版 `#<sessionId>` 哈希会话链接会在页面加载时由前端迁移到 `/agent/c/{sessionId}`。
+
 ## 模块结构
 
 ```
@@ -163,7 +171,8 @@ AgentService agentService(MyDeps deps) {
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/agent` | 内置对话页面 |
+| `GET` | `/agent` | 内置对话页面（新建会话） |
+| `GET` | `/agent/c/{sessionId}` | 指定会话的内置对话页面；非法会话 ID 返回 404 |
 | `POST` | `/agent/api/chat` | 请求体 `{"message": "..."}`，返回 `text/event-stream`；事件：`delta`（内容分片）、`error`（错误信息）、`done`（结束） |
 
 ### 会话 API
