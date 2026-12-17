@@ -1,11 +1,15 @@
 package io.github.springagentkit.core;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -135,6 +139,7 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 			AgentTasks tasks) {
 		String selected = selectModel(run, agent);
 		ModelInfo info = modelInfo(selected == null ? "" : selected);
+		String modelName = selected != null ? selected : configuredDefaultModel();
 		List<Message> messages = AgentPrompts.messages(agent, run, this.skills);
 		List<ToolCallback> actions = AgentActions.actions(channel, agent, this.skills, tasks, main ? (id, task) -> {
 			AgentRun child = new AgentRun(id, null, run.userId(), run.sessionId(), List.of(), task, List.of());
@@ -148,14 +153,15 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 			if (--budget.steps < 0) {
 				break;
 			}
-			ToolCallingChatOptions.Builder<?> options = this.model.getOptions() instanceof ToolCallingChatOptions defaults
-					? defaults.mutate() : ToolCallingChatOptions.builder();
+			ChatOptions defaults = this.model.getOptions();
+			ToolCallingChatOptions.Builder<?> options = defaults instanceof ToolCallingChatOptions toolDefaults
+					? toolDefaults.mutate() : ToolCallingChatOptions.builder();
 			options.toolCallbacks(executor.callbacks());
 			if (selected != null) {
 				options.model(selected);
 			}
 			options.maxTokens(info.outputLength());
-			applyReasoning(options, run.reasoningLevel());
+			applyReasoning(options, run.reasoningLevel(), modelName, optionString(defaults, "getBaseUrl"), defaults);
 			if (main) {
 				String steer = channel.pollSteer();
 				if (steer != null && !steer.isBlank()) {
@@ -219,15 +225,40 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 		return configured;
 	}
 
-	private static void applyReasoning(ToolCallingChatOptions.Builder<?> options, String reasoningLevel) {
+	private static void applyReasoning(ToolCallingChatOptions.Builder<?> options, String reasoningLevel,
+			String modelName, String baseUrl, ChatOptions defaults) {
 		String level = reasoningLevel == null || reasoningLevel.isBlank() ? ModelInfo.REASONING_NONE : reasoningLevel;
 		boolean enabled = !ModelInfo.REASONING_NONE.equals(level);
+		boolean deepSeek = isDeepSeek(modelName, baseUrl);
+		if (deepSeek) {
+			Map<String, Object> extraBody = existingExtraBody(defaults, options);
+			Map<String, Object> thinking = new LinkedHashMap<>();
+			if (extraBody.get("thinking") instanceof Map<?, ?> current) {
+				for (Map.Entry<?, ?> entry : current.entrySet()) {
+					if (entry.getKey() instanceof String key) {
+						thinking.put(key, entry.getValue());
+					}
+				}
+			}
+			thinking.put("type", enabled ? "enabled" : "disabled");
+			extraBody.put("thinking", thinking);
+			Method extraBodyMethod = findMethod(options, "extraBody", Map.class);
+			if (extraBodyMethod != null) {
+				invoke(extraBodyMethod, options, extraBody);
+			}
+		}
 		if (enabled) {
 			Method effort = findMethod(options, "reasoningEffort", String.class);
 			if (effort == null) {
 				throw new IllegalStateException("Selected model does not support reasoning effort");
 			}
-			invoke(effort, options, level);
+			invoke(effort, options, deepSeek ? deepSeekEffort(level) : level);
+		}
+		else if (deepSeek) {
+			Method effort = findMethod(options, "reasoningEffort", String.class);
+			if (effort != null) {
+				invoke(effort, options, null);
+			}
 		}
 		Method replay = findMethod(options, "replayReasoningContent", boolean.class);
 		if (replay == null) {
@@ -236,6 +267,92 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 		if (replay != null) {
 			invoke(replay, options, enabled);
 		}
+	}
+
+	private static boolean isDeepSeek(String modelName, String baseUrl) {
+		if (modelName != null && modelName.toLowerCase(Locale.ROOT).contains("deepseek")) {
+			return true;
+		}
+		if (baseUrl == null || baseUrl.isBlank()) {
+			return false;
+		}
+		try {
+			String host = new URI(baseUrl).getHost();
+			if (host != null && host.toLowerCase(Locale.ROOT).contains("deepseek.com")) {
+				return true;
+			}
+		}
+		catch (URISyntaxException ex) {
+			if (baseUrl.toLowerCase(Locale.ROOT).contains("deepseek.com")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String deepSeekEffort(String level) {
+		return switch (level) {
+			case "minimal", "low" -> "low";
+			case "max" -> "max";
+			default -> "high";
+		};
+	}
+
+	private static String optionString(ChatOptions options, String getterName) {
+		if (options == null) {
+			return null;
+		}
+		Method getter = findMethod(options, getterName);
+		if (getter == null) {
+			return null;
+		}
+		Object value = invokeResult(getter, options);
+		return value instanceof String text ? text : null;
+	}
+
+	private static Map<String, Object> existingExtraBody(ChatOptions defaults,
+			ToolCallingChatOptions.Builder<?> options) {
+		Object existing = null;
+		if (defaults != null) {
+			Method getter = findMethod(defaults, "getExtraBody");
+			if (getter != null) {
+				existing = invokeResult(getter, defaults);
+			}
+		}
+		if (!(existing instanceof Map<?, ?>)) {
+			Field field = findField(options.getClass(), "extraBody");
+			if (field != null) {
+				try {
+					existing = field.get(options);
+				}
+				catch (IllegalAccessException ignored) {
+					existing = null;
+				}
+			}
+		}
+		Map<String, Object> result = new LinkedHashMap<>();
+		if (existing instanceof Map<?, ?> map) {
+			for (Map.Entry<?, ?> entry : map.entrySet()) {
+				if (entry.getKey() instanceof String key) {
+					result.put(key, entry.getValue());
+				}
+			}
+		}
+		return result;
+	}
+
+	private static Field findField(Class<?> type, String name) {
+		for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+			try {
+				Field field = current.getDeclaredField(name);
+				field.trySetAccessible();
+				return field;
+			}
+			catch (NoSuchFieldException ignored) {
+				// Search parent classes.
+			}
+		}
+		return null;
 	}
 
 	private static Method findMethod(Object target, String name, Class<?>... parameterTypes) {
@@ -249,9 +366,21 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 		}
 	}
 
+	private static Object invokeResult(Method method, Object target) {
+		try {
+			return method.invoke(target);
+		}
+		catch (InvocationTargetException ex) {
+			throw new IllegalStateException("Failed to read model options", ex.getCause());
+		}
+		catch (IllegalAccessException ex) {
+			throw new IllegalStateException("Failed to read model options", ex);
+		}
+	}
+
 	private static void invoke(Method method, Object target, Object argument) {
 		try {
-			method.invoke(target, argument);
+			method.invoke(target, new Object[] { argument });
 		}
 		catch (InvocationTargetException ex) {
 			throw new IllegalStateException("Failed to apply model options", ex.getCause());

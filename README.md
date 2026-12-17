@@ -70,6 +70,8 @@ spring-agent-kit:
 
 `reasoning-levels` 不能为空、不能重复且值必须为上述小写规范名；`context-length` 取值 1024–10000000；`output-length` 取值 1–`context-length`。非法配置会在启动时快速失败。
 
+对于 DeepSeek 模型（模型名包含 `deepseek`，或配置的 `base-url` 主机包含 `deepseek.com`），Kit 会显式控制思考模式：选择 `none` 时通过 `extra_body` 发送 `thinking: {"type": "disabled"}` 并清空 `reasoning_effort`；选择其他等级时发送 `thinking: {"type": "enabled"}` 和对应的 `reasoning_effort`（`minimal/low` 映射为 `low`，`medium/high/xhigh` 映射为 `high`），同时保留宿主已配置的其他 `extraBody` 字段。DeepSeek 默认开启思考模式，因此显式发送禁用参数可避免选择 `none` 时仍产生推理内容。其他模型保持原有的 `reasoningEffort` 行为。
+
 ### 3. 启动并访问
 
 正常启动你的 Spring Boot 应用，打开：
