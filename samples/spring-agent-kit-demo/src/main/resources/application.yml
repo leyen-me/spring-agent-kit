@@ -13,14 +13,42 @@ spring:
           model: ${OPENAI_MODEL:gpt-4o-mini}
     mcp:
       client:
-        enabled: false
+        enabled: true
+        request-timeout: 30s
+        stdio:
+          connections:
+            demo:
+              command: ${MCP_DEMO_JAVA:${java.home}/bin/java}
+              args:
+                - -Dloader.main=io.github.springagentkit.demo.mcp.DemoMcpServer
+                - -cp
+                - ${MCP_DEMO_JAR:target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar}
+                - org.springframework.boot.loader.launch.PropertiesLauncher
 
 spring-agent-kit:
   system-prompt: 你是一个乐于助人的 AI 助手，请用简洁清晰的中文回答问题。
   agents:
     - id: default
-      name: Assistant
+      name: 通用助手
       skills: [demo-guide]
+      tools:
+        - mcp_demo_add
+        - mcp_demo_submit_task
+        - mcp_demo_task_status
+        - mcp_demo_task_result
+        - mcp_demo_task_cancel
+        - mcp_demo_wait_task
+      permissions:
+        mcp_demo_add: ALLOW
+        mcp_demo_submit_task: ALLOW
+        mcp_demo_task_status: ALLOW
+        mcp_demo_task_result: ALLOW
+        mcp_demo_task_cancel: ALLOW
+        mcp_demo_wait_task: ALLOW
+    - id: writer
+      name: 写作助手
+      system-prompt: 你是一名专业的中文写作助手，擅长改写、润色、总结和文案创作。请根据用户的目标调整语气与篇幅，保持语言自然、结构清晰；不要编造事实。
+      skills: [demo-writer]
   models:
     deepseek-flash:
       reasoning-levels: [none, low, medium, high]

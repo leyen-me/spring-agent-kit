@@ -142,15 +142,17 @@ OPENAI_MODEL=gpt-4o-mini \
 
 无需密钥即可体验交互流程。在 Demo 尚未启动时运行 `SPRING_PROFILES_ACTIVE=offline ./agentctl.sh start`，在对话框输入 `/demo`。选择报告周期，再允许或拒绝模拟工具。执行过程默认展开，完成后自动折叠，手动选择优先。离线模式只演示交互，报告里的数字是样例。
 
-Demo 默认 Agent 已启用示例 Skill `demo-guide`（位于 `samples/spring-agent-kit-demo/src/main/resources/skills/demo-guide/SKILL.md`）。可以询问“按示例格式帮我写一份报告”，模型会通过 `load_skill` 按需读取指引与 `references/format.md`。
+Demo 预置两个 Agent：`default`（通用助手，启用示例 Skill `demo-guide`，位于 `samples/spring-agent-kit-demo/src/main/resources/skills/demo-guide/SKILL.md`）和 `writer`（写作助手，启用 `demo-writer`，专注改写、润色、总结和中文文案）。可以分别询问“按示例格式帮我写一份报告”或“帮我润色这段文字”体验不同提示词与 Skill。当 `/agents` 返回至少两个 Agent 时，页面顶部会显示 Agent 选择器；选择器仅可在新建对话页切换，已有会话保持创建时绑定的 Agent；切换后会使用对应 Agent 的系统提示词、Skills 和可选模型列表。
 
-启用 MCP 示例（纯 Java 实现，默认启动不会连接 MCP）：
+若 Demo 配置了自定义 `spring-agent-kit.ui.path`（例如当前示例配置的 `/assistant`），请访问对应页面地址；`agentctl.sh` 会自动读取该路径。
+
+Demo 已在单一 `application.yml` 中默认启用 MCP 示例（纯 Java 实现，无需额外 profile 或 Python）：
 
 ```bash
-SPRING_PROFILES_ACTIVE=mcp ./agentctl.sh restart
+./agentctl.sh restart
 ```
 
-`mcp` profile 会启用 Spring AI MCP stdio 客户端，并通过 Spring Boot `PropertiesLauncher` 启动同一个 Demo jar 中的 Java stdio MCP 服务 `io.github.springagentkit.demo.mcp.DemoMcpServer`，无需 Python 或额外进程依赖。子进程默认使用当前 `java.home` 和相对 `samples/spring-agent-kit-demo` 工作目录的 `target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar`，可用 `MCP_DEMO_JAVA`、`MCP_DEMO_JAR` 覆盖。Demo 注册了 `McpToolNamePrefixGenerator` Bean，为 MCP 工具统一加上 `mcp_` 前缀：服务端的 `demo_add(a, b)` 在 Agent 配置中写作 `mcp_demo_add`，`tools` 和 `permissions` 也使用该名称，并设置为 `ALLOW`（纯本地加法演示；改成 `ASK` 可体验权限确认）。若同时连接多个 MCP 服务且存在同名工具，可在宿主侧实现自定义 `McpToolNamePrefixGenerator`，结合连接标识生成不同前缀以避免冲突。也可以把 `SPRING_PROFILES_ACTIVE=mcp` 写入 `.env` 后重启。
+`agentctl.sh restart` 启动 Demo 时会自动启用 Spring AI MCP stdio 客户端，并通过 Spring Boot `PropertiesLauncher` 启动同一个 Demo jar 中的 Java stdio MCP 服务 `io.github.springagentkit.demo.mcp.DemoMcpServer`。Agent 只在基础 `application.yml` 中定义一次：默认 Agent 直接列出六个 `mcp_*` 工具，`writer` 等其余 Agent 自动沿用基础定义；对应的 `mcp_*: ALLOW` 权限也集中在同一配置文件中。子进程默认使用当前 `java.home` 和相对 `samples/spring-agent-kit-demo` 工作目录的 `target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar`，可用 `MCP_DEMO_JAVA`、`MCP_DEMO_JAR` 覆盖。Demo 注册了 `McpToolNamePrefixGenerator` Bean，为 MCP 工具统一加上 `mcp_` 前缀：服务端的 `demo_add(a, b)` 在 Agent 配置中写作 `mcp_demo_add`，`tools` 和 `permissions` 也使用该名称，并设置为 `ALLOW`（纯本地加法演示；改成 `ASK` 可体验权限确认）。若同时连接多个 MCP 服务且存在同名工具，可在宿主侧实现自定义 `McpToolNamePrefixGenerator`，结合连接标识生成不同前缀以避免冲突。
 
 Demo MCP 服务还演示了异步长任务模式，提供以下工具（Agent 配置中使用带 `mcp_` 前缀的名称）：
 
@@ -290,7 +292,7 @@ spring-agent-kit:
 
 - 默认工具包括 `ask_question`、`todo_write` 和 `current_time`。配置 `delegates` 后可通过 `spawn_agent` 分派独立任务。后台任务随本轮结束，可通过 `task_status`、`task_wait` 和 `task_cancel` 管理。
 - 将指令放到 `src/main/resources/skills/sales-analysis/SKILL.md`，在 Agent 上设置 `skills: [sales-analysis]`。也可设置 `spring-agent-kit.skills-directory` 指向受信任的外部根目录。按目录名选择，`load_skill` 按需读取正文和 `references/`、`templates/` 下的 `.md`/`.txt` 参考文件，不执行脚本。Demo 已自带 `demo-guide` Skill 作为可运行示例。
-- MCP 连接由宿主的 Spring AI 客户端配置。将客户端提供的 `ToolCallbackProvider` 注册为 Bean，再把允许使用的回调名称加入 `tools`。Demo 的 `mcp` profile 已提供基于 `spring-ai-starter-mcp-client` 和 MCP Java SDK 的纯 Java stdio 示例（服务端工具 `demo_add` 与异步任务工具 `demo_submit_task`、`demo_task_status`、`demo_task_result`、`demo_task_cancel`、`demo_wait_task` 经 `McpToolNamePrefixGenerator` 暴露为 `mcp_...`，由同一 Demo jar 通过 `PropertiesLauncher` 启动）；自定义 MCP 服务同样需要把带前缀后的工具名显式加入 `tools`，并按需配置 `permissions`。
+- MCP 连接由宿主的 Spring AI 客户端配置。将客户端提供的 `ToolCallbackProvider` 注册为 Bean，再把允许使用的回调名称加入 `tools`。Demo 已在单一 `application.yml` 中默认启用基于 `spring-ai-starter-mcp-client` 和 MCP Java SDK 的纯 Java stdio 示例（服务端工具 `demo_add` 与异步任务工具 `demo_submit_task`、`demo_task_status`、`demo_task_result`、`demo_task_cancel`、`demo_wait_task` 经 `McpToolNamePrefixGenerator` 暴露为 `mcp_...`，由同一 Demo jar 通过 `PropertiesLauncher` 启动）；自定义 MCP 服务同样需要把带前缀后的工具名显式加入 `tools`，并按需配置 `permissions`。
 - 宿主提供可唯一确定的 Spring AI `VectorStore` 后，将 `knowledge_search` 加入 `tools`。默认按文档元数据 `userId` 过滤，只有公开共享语料才应开启 `spring-agent-kit.shared-knowledge=true`。多租户应用需确保用户标识包含租户范围。
 - 宿主注册 `WebSearchProvider` Bean 后可选择 `web_search`。使用 `web_fetch` 前须在 `spring-agent-kit.web.allowed-origins` 中配置受信任的 HTTPS 来源，例如 `[https://docs.example.org]`。只允许精确匹配的来源，不跟随重定向，最多读取 256 KiB UTF-8 文本。两个工具都需要在 `tools` 中显式选择。
 - 工具可从 Spring AI `ToolContext` 中取得 `userId`、`sessionId`、`agentId` 和 `attachments`。后台执行时不要依赖 HTTP 请求线程上的登录上下文。
