@@ -1,5 +1,6 @@
 package io.github.springagentkit.autoconfigure;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -7,6 +8,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import io.github.springagentkit.core.AgentAttachment;
 import io.github.springagentkit.core.AgentChannel;
 import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
@@ -284,6 +286,31 @@ class AgentEngineTests {
 			AgentEngine engine = context.getBean(AgentEngine.class);
 			assertThatThrownBy(() -> engine.run(new AgentRun("default", "host-default", "alice", "one", List.of(), "hi",
 					List.of()), this.channel)).isInstanceOf(IllegalArgumentException.class);
+		});
+	}
+
+	@Test
+	void formatsTextAndPdfNamedAttachmentsAsExplicitExtractedContent() {
+		this.runner.run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			var text = new AgentAttachment("notes.txt", "text/plain",
+					"hello file".getBytes(StandardCharsets.UTF_8));
+			var pdf = new AgentAttachment("未命名1_加水印.pdf", "text/plain",
+					"这是一个简单的 demo".getBytes(StandardCharsets.UTF_8));
+			var binary = new AgentAttachment("data.bin", "application/octet-stream", new byte[] { 1, 2, 3 });
+			engine.run(new AgentRun("default", null, "alice", "one", List.of(), "Summarize",
+					List.of(text, pdf, binary)), this.channel);
+			String prompt = this.model.prompts.get(0).getUserMessage().getText();
+			assertThat(prompt)
+					.contains("The user attached a file named \"notes.txt\". Its full extracted text is included below;"
+							+ " use this text directly to answer — no file-reading or PDF tool is available or needed.")
+					.contains("<<<ATTACHMENT_TEXT_START: notes.txt>>>\nhello file\n<<<ATTACHMENT_TEXT_END: notes.txt>>>")
+					.contains("The user attached a file named \"未命名1_加水印.pdf\". This PDF has already been converted"
+							+ " to text.")
+					.contains("<<<ATTACHMENT_TEXT_START: 未命名1_加水印.pdf>>>\n这是一个简单的 demo\n"
+							+ "<<<ATTACHMENT_TEXT_END: 未命名1_加水印.pdf>>>")
+					.contains("The user attached a file named \"data.bin\". Its contents were not extracted into the"
+							+ " prompt");
 		});
 	}
 

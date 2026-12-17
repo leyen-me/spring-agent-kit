@@ -3,6 +3,7 @@ package io.github.springagentkit.core;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -54,11 +55,21 @@ final class AgentPrompts {
 				media.add(new Media(MimeTypeUtils.parseMimeType(file.mimeType()), new ByteArrayResource(file.data())));
 			}
 			else if (file.mimeType().startsWith("text/") || file.mimeType().equals("application/json")) {
-				text.append("\n\nAttachment: ").append(file.name()).append("\n")
-					.append(new String(file.data(), StandardCharsets.UTF_8));
+				boolean pdf = file.name() != null && file.name().toLowerCase(Locale.ROOT).endsWith(".pdf");
+				text.append("\n\nThe user attached a file named \"").append(file.name()).append("\". ");
+				if (pdf) {
+					text.append("This PDF has already been converted to text. ");
+				}
+				text.append("Its full extracted text is included below; use this text directly to answer")
+					.append(" — no file-reading or PDF tool is available or needed.\n")
+					.append("<<<ATTACHMENT_TEXT_START: ").append(file.name()).append(">>>\n")
+					.append(new String(file.data(), StandardCharsets.UTF_8))
+					.append("\n<<<ATTACHMENT_TEXT_END: ").append(file.name()).append(">>>");
 			}
 			else {
-				text.append("\n\nAttachment available via tool: ").append(file.name());
+				text.append("\n\nThe user attached a file named \"").append(file.name())
+					.append("\". Its contents were not extracted into the prompt; do not claim to read it")
+					.append(" unless a host-provided tool supplies it.");
 			}
 		}
 		return UserMessage.builder().text(text.toString()).media(media).build();
