@@ -11,9 +11,17 @@ spring:
       chat:
         options:
           model: ${OPENAI_MODEL:gpt-4o-mini}
+    mcp:
+      client:
+        # 默认不连接 MCP；使用 SPRING_PROFILES_ACTIVE=mcp 启用本地 stdio 示例
+        enabled: false
 
 spring-agent-kit:
   system-prompt: 你是一个乐于助人的 AI 助手，请用简洁清晰的中文回答问题。
+  agents:
+    - id: default
+      name: Assistant
+      skills: [demo-guide]
   models:
     deepseek-flash:
       reasoning-levels: [none, low, medium, high]

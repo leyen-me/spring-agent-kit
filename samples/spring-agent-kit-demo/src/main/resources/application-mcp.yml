@@ -1,0 +1,23 @@
+spring:
+  ai:
+    mcp:
+      client:
+        enabled: true
+        stdio:
+          connections:
+            demo:
+              command: ${MCP_DEMO_JAVA:${java.home}/bin/java}
+              args:
+                - -Dloader.main=io.github.springagentkit.demo.mcp.DemoMcpServer
+                - -cp
+                - ${MCP_DEMO_JAR:target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar}
+                - org.springframework.boot.loader.launch.PropertiesLauncher
+
+spring-agent-kit:
+  agents:
+    - id: default
+      name: Assistant
+      skills: [demo-guide]
+      tools: [mcp_demo_add]
+      permissions:
+        mcp_demo_add: ALLOW
