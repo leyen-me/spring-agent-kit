@@ -18,6 +18,7 @@ import io.github.springagentkit.core.AgentService;
 import io.github.springagentkit.core.AgentTools;
 import io.github.springagentkit.core.ModelInfo;
 import io.github.springagentkit.core.ServiceAgentEngine;
+import io.github.springagentkit.core.SkillInfo;
 import io.github.springagentkit.core.SpringAiAgentEngine;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
@@ -180,6 +181,40 @@ class AgentEngineTests {
 					.doesNotContain("approved order workflow");
 			assertThat(this.model.prompts.get(1).getInstructions().toString()).contains("approved order workflow");
 			assertThat(this.model.prompts.get(2).getInstructions().toString()).contains("Check ownership");
+		});
+	}
+
+	@Test
+	void exposesSkillMetadataAndInjectsExplicitlySelectedSkillInstructions() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].skills[0]=example").run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			AgentInfo shop = engine.agents().stream().filter(agent -> agent.id().equals("shop")).findFirst()
+					.orElseThrow();
+			assertThat(shop.skills()).containsExactly(
+					new SkillInfo("example", "Test-only instructions for order support"));
+
+			engine.run(new AgentRun("shop", "test", "alice", "one", List.of(), "help", List.of(), "none",
+					"example"), this.channel);
+			var prompt = this.model.prompts.get(0);
+			assertThat(prompt.getUserMessage().getText())
+					.contains("The user explicitly selected the skill \"example\". Follow its instructions below."
+							+ " Use load_skill only if you need its references or templates.")
+					.contains("<<<SKILL_INSTRUCTIONS_START: example>>>", "name: example",
+							"description: Test-only instructions for order support",
+							"Use the approved order workflow listed in references/orders.md.",
+							"<<<SKILL_INSTRUCTIONS_END: example>>>")
+					.doesNotContain("Check ownership");
+			assertThat(prompt.getSystemMessage().getText()).contains("Test-only instructions for order support")
+					.doesNotContain("approved order workflow");
+
+			engine.run(new AgentRun("shop", "test", "alice", "one", List.of(), "plain", List.of()),
+					this.channel);
+			assertThat(this.model.prompts.get(1).getUserMessage().getText())
+					.doesNotContain("<<<SKILL_INSTRUCTIONS_START", "approved order workflow");
+
+			assertThatThrownBy(() -> engine.run(new AgentRun("shop", "test", "alice", "one", List.of(), "bad",
+					List.of(), "none", "other"), this.channel)).isInstanceOf(IllegalStateException.class)
+					.hasMessageContaining("Skill");
 		});
 	}
 

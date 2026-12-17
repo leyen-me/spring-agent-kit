@@ -208,16 +208,16 @@ AgentService agentService(MyDeps deps) {
 | POST | `/sessions` | 用 `agentId`、`title` 创建会话，可指定 `model`、`reasoningLevel` |
 | GET | `/sessions/{id}` | 获取会话当前状态（包含 `model` 与 `reasoningLevel`） |
 | PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived`，也可修改 `reasoningLevel` |
-| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`attachments` |
+| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`skill`、`attachments` |
 | GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
 | POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
 | POST | `/sessions/{id}/cancel`、`/retry` | 在指定会话执行操作 |
 | POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
 | GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
 
-`/agents` 返回 `id`、`name`、`models`、`defaultModel` 和 `modelMetadata`；`modelMetadata` 以模型名为键，值为 `{id, reasoningLevels, contextLength, outputLength, vision}`。宿主默认 Agent 即使没有可选 `models`，也会返回宿主模型默认名及其元数据。
+`/agents` 返回 `id`、`name`、`models`、`defaultModel`、`modelMetadata` 和 `skills`；`modelMetadata` 以模型名为键，值为 `{id, reasoningLevels, contextLength, outputLength, vision}`，`skills` 为按 Agent 配置顺序排列的 `[{"name","description"}]`。宿主默认 Agent 即使没有可选 `models`，也会返回宿主模型默认名及其元数据；没有启用 Skill 时 `skills` 为空数组。
 
-创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
+创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。消息可显式指定 `skill`，必须是该 Agent 已启用 Skill 名称之一（未知时返回 400），当前用户消息会附加该 Skill 的完整 `SKILL.md` 正文及明确标记，模型应直接遵循其指令，仅在需要参考文件或模板时再调用 `load_skill`；此时 `message` 可以为空，否则仍要求非空。前端输入 `/` 可打开 Skill 选择菜单。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
 
 每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 

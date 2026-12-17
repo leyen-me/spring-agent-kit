@@ -1,5 +1,6 @@
 package io.github.springagentkit.core;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -43,11 +44,11 @@ final class AgentPrompts {
 				default -> throw new IllegalArgumentException("Unexpected history role");
 			}
 		}
-		messages.add(user(run));
+		messages.add(user(run, definition, skills));
 		return messages;
 	}
 
-	private static UserMessage user(AgentRun run) {
+	private static UserMessage user(AgentRun run, AgentDefinition definition, Map<String, AgentSkill> skills) {
 		StringBuilder text = new StringBuilder(run.message());
 		List<Media> media = new ArrayList<>();
 		for (AgentAttachment file : run.attachments()) {
@@ -71,6 +72,27 @@ final class AgentPrompts {
 					.append("\". Its contents were not extracted into the prompt; do not claim to read it")
 					.append(" unless a host-provided tool supplies it.");
 			}
+		}
+		if (!run.skill().isEmpty()) {
+			if (!definition.skills().contains(run.skill())) {
+				throw new IllegalStateException("Skill is not enabled for this agent: " + run.skill());
+			}
+			AgentSkill skill = skills.get(run.skill());
+			if (skill == null) {
+				throw new IllegalStateException("Skill is unavailable: " + run.skill());
+			}
+			String body;
+			try {
+				body = skill.load(null);
+			}
+			catch (IOException ex) {
+				throw new IllegalStateException("Unable to load skill: " + run.skill(), ex);
+			}
+			text.append("\n\nThe user explicitly selected the skill \"").append(run.skill())
+				.append("\". Follow its instructions below. Use load_skill only if you need its references or templates.\n")
+				.append("<<<SKILL_INSTRUCTIONS_START: ").append(run.skill()).append(">>>\n")
+				.append(body)
+				.append("\n<<<SKILL_INSTRUCTIONS_END: ").append(run.skill()).append(">>>");
 		}
 		return UserMessage.builder().text(text.toString()).media(media).build();
 	}

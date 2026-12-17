@@ -19,7 +19,8 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
       id:'demo', name:'Demo', models:['offline'], defaultModel:'offline',
       modelMetadata:{
         offline:{id:'offline', reasoningLevels:['none','low','high'], contextLength:256000, outputLength:32000, vision:false}
-      }
+      },
+      skills:[{name:'demo-guide', description:'Demo 使用指南'}]
     },
     {
       id:'default-only', name:'Default only', models:[], defaultModel:'fallback',

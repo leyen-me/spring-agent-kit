@@ -12,7 +12,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 record SessionInput(String message, String clientMessageId, String mode, String model, List<AgentAttachment> attachments,
-		String reasoningLevel) {
+		String reasoningLevel, String skill) {
 
 	private static final Set<String> TYPES = Set.of("text/plain", "text/markdown", "text/csv", "application/json",
 			"image/png", "image/jpeg", "image/webp");
@@ -28,15 +28,23 @@ record SessionInput(String message, String clientMessageId, String mode, String 
 		model = model == null ? "" : model;
 		attachments = attachments == null ? List.of() : List.copyOf(attachments);
 		reasoningLevel = reasoningLevel == null ? "" : reasoningLevel.strip();
+		skill = skill == null ? "" : skill.strip();
 	}
 
 	SessionInput(String message, String clientMessageId, String mode, String model,
 			List<AgentAttachment> attachments) {
-		this(message, clientMessageId, mode, model, attachments, "");
+		this(message, clientMessageId, mode, model, attachments, "", "");
+	}
+
+	SessionInput(String message, String clientMessageId, String mode, String model,
+			List<AgentAttachment> attachments, String reasoningLevel) {
+		this(message, clientMessageId, mode, model, attachments, reasoningLevel, "");
 	}
 
 	void validate(AgentInfo agent, boolean pdf, ModelInfo modelInfo) {
-		check(!message.isBlank() && message.length() <= 65536 && clientMessageId.matches("[a-zA-Z0-9_.:-]{1,128}"));
+		check((!message.isBlank() || !skill.isEmpty()) && message.length() <= 65536
+				&& clientMessageId.matches("[a-zA-Z0-9_.:-]{1,128}"));
+		check(skill.isEmpty() || agent.skills().stream().anyMatch(item -> item.name().equals(skill)));
 		check(mode.equals("queue") || mode.equals("steer"));
 		check(model.isEmpty() || agent.models().contains(model));
 		check(attachments.isEmpty() || mode.equals("queue"));

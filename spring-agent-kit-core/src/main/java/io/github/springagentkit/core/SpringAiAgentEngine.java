@@ -90,7 +90,14 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 			if (defaultModel != null && !defaultModel.isBlank()) {
 				metadata.putIfAbsent(defaultModel, modelInfo(defaultModel));
 			}
-			return new AgentInfo(agent.id(), agent.name(), agent.models(), defaultModel, metadata);
+			List<SkillInfo> skills = new ArrayList<>();
+			for (String name : agent.skills()) {
+				AgentSkill skill = this.skills.get(name);
+				if (skill != null) {
+					skills.add(new SkillInfo(name, skill.description()));
+				}
+			}
+			return new AgentInfo(agent.id(), agent.name(), agent.models(), defaultModel, metadata, skills);
 		}).toList();
 	}
 

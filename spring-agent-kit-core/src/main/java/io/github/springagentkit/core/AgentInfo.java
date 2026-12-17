@@ -6,7 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 public record AgentInfo(String id, String name, List<String> models, String defaultModel,
-		Map<String, ModelInfo> modelMetadata) {
+		Map<String, ModelInfo> modelMetadata, List<SkillInfo> skills) {
 
 	public AgentInfo {
 		models = models == null ? List.of() : List.copyOf(models);
@@ -21,10 +21,16 @@ public record AgentInfo(String id, String name, List<String> models, String defa
 			}
 		}
 		modelMetadata = Collections.unmodifiableMap(metadata);
+		skills = skills == null ? List.of() : List.copyOf(skills);
 	}
 
 	public AgentInfo(String id, String name, List<String> models) {
-		this(id, name, models, defaultModel(models), defaultMetadata(models));
+		this(id, name, models, defaultModel(models), defaultMetadata(models), List.of());
+	}
+
+	public AgentInfo(String id, String name, List<String> models, String defaultModel,
+			Map<String, ModelInfo> modelMetadata) {
+		this(id, name, models, defaultModel, modelMetadata, List.of());
 	}
 
 	private static String defaultModel(List<String> models) {

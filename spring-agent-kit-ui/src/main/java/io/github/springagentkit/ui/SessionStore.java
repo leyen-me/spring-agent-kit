@@ -64,7 +64,8 @@ final class SessionStore implements AutoCloseable {
 				migrateSessions(db);
 				for (Turn t : db.query("SELECT * FROM sak_turns WHERE state IN ('queued','running') ORDER BY session_id,seq", Db::turn)) {
 					if ("queued".equals(t.state())) {
-						db.emit(t, "user", Map.of("text", t.input().message(), "attachments", t.input().attachments()));
+						db.emit(t, "user", Map.of("text", t.input().message(), "model", t.input().model(),
+								"attachments", t.input().attachments(), "skill", t.input().skill()));
 					}
 					db.finish(t, "error", "Server restarted. Retry the request.");
 				}

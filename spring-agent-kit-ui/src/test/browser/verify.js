@@ -150,6 +150,60 @@
       assert(attachmentBubble.querySelectorAll('img').length === 1, 'Malformed or unsafe attachments should be ignored');
       assert(!attachmentBubble.querySelector('[onerror]'), 'Attachment rendering must not create event handlers');
       assert(document.querySelector('main').scrollWidth <= innerWidth, 'Attachments should not overflow horizontally');
+      field.focus();
+      field.value = '/';
+      field.dispatchEvent(new Event('input'));
+      assert(!byId('slash-menu').hidden, 'Slash menu should open for /');
+      field.value = '/de';
+      field.dispatchEvent(new Event('input'));
+      const filteredOption = byId('slash-menu').querySelector('[role="option"]');
+      assert(filteredOption && filteredOption.dataset.name === 'demo-guide'
+        && filteredOption.getAttribute('aria-selected') === 'true', 'Filtered slash option missing');
+      filteredOption.click();
+      assert(field.value === '/demo-guide ' && byId('slash-menu').hidden, 'Clicking skill should insert command');
+      field.value = '/';
+      field.dispatchEvent(new Event('input'));
+      field.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+      field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+      assert(field.value === '/demo-guide ' && byId('slash-menu').hidden, 'Keyboard selection should insert skill');
+      field.value = '/demo-guide 帮我总结';
+      field.dispatchEvent(new Event('input'));
+      assert(byId('slash-menu').hidden, 'Slash menu should close once command has a space');
+      const skillMessageBefore = count('/messages');
+      enter(false);
+      await until(() => count('/messages') === skillMessageBefore + 1, 'Skill message submit failed');
+      await tick();
+      const skillBody = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+      assert(skillBody.skill === 'demo-guide' && skillBody.message === '帮我总结',
+        'Skill command should strip command into skill field');
+      connection.emit(eventId++, 'user', {text:'帮我总结', skill:'demo-guide'});
+      await frame();
+      const skillBubble = document.querySelector('article:last-child .user');
+      assert(skillBubble.querySelector('.user-skill')?.textContent === '/demo-guide'
+        && skillBubble.querySelector('.user-text')?.textContent === '帮我总结', 'User skill tag missing');
+      connection.emit(eventId++, 'user', {text:'', skill:'demo-guide'});
+      await frame();
+      const skillOnlyBubble = document.querySelector('article:last-child .user');
+      assert(skillOnlyBubble.querySelector('.user-skill')?.textContent === '/demo-guide'
+        && !skillOnlyBubble.querySelector('.user-text'), 'Skill-only user bubble should render skill tag');
+      field.value = '/demo-guide ';
+      field.dispatchEvent(new Event('input'));
+      assert(byId('slash-menu').hidden, 'Slash menu should close after selected command space');
+      const skillOnlyBefore = count('/messages');
+      enter(false);
+      await until(() => count('/messages') === skillOnlyBefore + 1, 'Skill-only submit failed');
+      await tick();
+      const skillOnlyBody = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+      assert(skillOnlyBody.skill === 'demo-guide' && skillOnlyBody.message === '', 'Skill-only submission failed');
+      field.value = '/unknown hi';
+      field.dispatchEvent(new Event('input'));
+      const unknownBefore = count('/messages');
+      enter(false);
+      await until(() => count('/messages') === unknownBefore + 1, 'Unknown slash submit failed');
+      await tick();
+      const unknownBody = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+      assert(unknownBody.skill === '' && unknownBody.message === '/unknown hi',
+        'Unknown slash should submit as an ordinary message');
       for (let i = 0; i < 3; i++) {
         connection.emit(eventId++, 'user', {text:'Turn ' + i});
         connection.emit(eventId++, 'reasoning', {text:'Reasoning detail '.repeat(30)});
@@ -251,6 +305,23 @@
   assert(headerBorder.startsWith('1px solid'), 'Main header should have a bottom divider');
   assert(!byId('pause') && !byId('cancel'), 'Separate pause and cancel buttons should be removed');
   assert(byId('sak-send').disabled && byId('sak-send').dataset.action === 'send', 'Idle empty send should be disabled');
+  field.focus();
+  field.value = '/';
+  field.dispatchEvent(new Event('input'));
+  assert(!byId('slash-menu').hidden && byId('slash-menu').querySelectorAll('[role="option"]').length === 1
+    && byId('slash-menu').textContent.includes('/demo-guide')
+    && byId('slash-menu').textContent.includes('Demo 使用指南'), 'Slash skill menu missing');
+  assert(field.getAttribute('aria-expanded') === 'true', 'Slash menu aria-expanded missing');
+  field.value = '/de';
+  field.dispatchEvent(new Event('input'));
+  assert(!byId('slash-menu').hidden
+    && byId('slash-menu').querySelector('[role="option"]')?.dataset.name === 'demo-guide', 'Slash menu filter failed');
+  field.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+  assert(byId('slash-menu').hidden && field.value === '/de' && field.getAttribute('aria-expanded') === 'false',
+    'Escape should close slash menu');
+  field.value = '';
+  field.dispatchEvent(new Event('input'));
+  field.blur();
 
   field.value = '你好';
   field.dispatchEvent(new Event('input'));

@@ -276,8 +276,8 @@ final class SessionController {
 			Session session = db.create(user, title(archive.title()), agent.id(), model, reasoningLevel);
 			for (Pair pair : archive.turns()) {
 				var turn = db.insert(session, new SessionInput(pair.message(), null, null, null, pair.attachments()));
-				db.emit(turn, "user",
-						Map.of("text", pair.message(), "model", "", "attachments", pair.attachments()));
+				db.emit(turn, "user", Map.of("text", pair.message(), "model", "", "attachments", pair.attachments(),
+						"skill", ""));
 				db.emit(turn, "final", Map.of("text", pair.result()));
 				db.finish(turn, "done", pair.result());
 			}

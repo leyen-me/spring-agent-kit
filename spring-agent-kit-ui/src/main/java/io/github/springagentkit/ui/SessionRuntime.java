@@ -96,6 +96,7 @@ final class SessionRuntime implements AutoCloseable {
 		data.put("text", input.message());
 		data.put("model", input.model());
 		data.put("attachments", input.attachments());
+		data.put("skill", input.skill());
 		return data;
 	}
 
@@ -141,7 +142,8 @@ final class SessionRuntime implements AutoCloseable {
 					"SELECT * FROM sak_turns WHERE session_id=? ORDER BY seq DESC LIMIT 1", Db::turn, id)
 					.stream().findFirst().filter(t -> "error".equals(t.state()) || "cancelled".equals(t.state()))
 					.orElseThrow(SessionRuntime::conflict).input());
-			submit(owner, id, new SessionInput(last.message(), null, null, last.model(), last.attachments()));
+			submit(owner, id, new SessionInput(last.message(), null, null, last.model(), last.attachments(),
+					last.reasoningLevel(), last.skill()));
 			return;
 		}
 		if (run == null || run.cancelled) {
@@ -211,7 +213,7 @@ final class SessionRuntime implements AutoCloseable {
 				SessionInput input = turn.input();
 				engine.run(new AgentRun(session.agentId(), session.model(), owner, id, history, input.message(),
 						input.attachments().stream().map(SessionRuntime.this::extract).toList(),
-						session.reasoningLevel()), this);
+						session.reasoningLevel(), input.skill()), this);
 				checkpoint();
 			}
 			catch (RuntimeException ex) {

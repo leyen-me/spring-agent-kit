@@ -16,6 +16,7 @@ import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.AgentRun;
 import io.github.springagentkit.core.AgentService;
 import io.github.springagentkit.core.ModelInfo;
+import io.github.springagentkit.core.SkillInfo;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -55,7 +56,8 @@ class SessionModelSelectionTest {
 				public List<AgentInfo> agents() {
 					return List.of(new AgentInfo("chat", "Chat", List.of("text", "vision"), "text",
 							Map.of("text", new ModelInfo("text", List.of("none", "low", "high"), 128000, 16000, false),
-									"vision", new ModelInfo("vision", List.of("none", "medium"), 128000, 8000, true))));
+									"vision", new ModelInfo("vision", List.of("none", "medium"), 128000, 8000, true)),
+							List.of(new SkillInfo("demo-guide", "Demo 使用指南"))));
 				}
 
 				@Override
@@ -225,6 +227,38 @@ class SessionModelSelectionTest {
 		assertThat(attachments.get(1).get("name").asString()).isEqualTo("b.txt");
 		assertThat(attachments.get(1).get("mimeType").asString()).isEqualTo("text/plain");
 		assertThat(attachments.get(1).get("data").asString()).isEqualTo("dGV4dA==");
+	}
+
+	@Test
+	void exposesSkillsAndSupportsExplicitSkillWithBlankMessage() throws Exception {
+		HttpClient client = client();
+		JsonNode agents = this.json.readTree(call(client, "GET", "/agents", null, 200));
+		JsonNode agent = agents.get(0);
+		assertThat(agent.get("skills").isArray()).isTrue();
+		assertThat(agent.get("skills").size()).isEqualTo(1);
+		assertThat(agent.get("skills").get(0).get("name").asString()).isEqualTo("demo-guide");
+		assertThat(agent.get("skills").get(0).get("description").asString()).isEqualTo("Demo 使用指南");
+
+		String id = createSession(client, "{\"title\":\"skills\",\"agentId\":\"chat\"}").get("id").asString();
+		call(client, "POST", "/sessions/" + id + "/messages",
+				"{\"message\":\"help\",\"skill\":\"unknown\"}", 400);
+		call(client, "POST", "/sessions/" + id + "/messages", "{\"message\":\"   \"}", 400);
+		call(client, "POST", "/sessions/" + id + "/messages",
+				"{\"message\":\"help\",\"skill\":\"demo-guide\"}", 200);
+		awaitDone(client, id, "help");
+		assertThat(RUNS.get(0).skill()).isEqualTo("demo-guide");
+		JsonNode withMessage = userEvent(client, id);
+		assertThat(withMessage.get("data").get("skill").asString()).isEqualTo("demo-guide");
+		assertThat(withMessage.get("data").get("text").asString()).isEqualTo("help");
+
+		String blankId = createSession(client, "{\"title\":\"blank\",\"agentId\":\"chat\"}").get("id").asString();
+		call(client, "POST", "/sessions/" + blankId + "/messages",
+				"{\"message\":\"\",\"skill\":\"demo-guide\"}", 200);
+		awaitDone(client, blankId, "ok");
+		assertThat(RUNS.get(1).skill()).isEqualTo("demo-guide");
+		JsonNode blank = userEvent(client, blankId);
+		assertThat(blank.get("data").get("skill").asString()).isEqualTo("demo-guide");
+		assertThat(blank.get("data").get("text").asString()).isEmpty();
 	}
 
 	@Test

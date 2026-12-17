@@ -44,6 +44,7 @@
 
   if (!input || !messages || !el('sak-form') || !el('sak-send')) return;
   input.onkeydown = event => {
+    if (el('sessions') && slashKeydown(event)) return;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
       if (input.value.trim()) el('sak-form').requestSubmit();
@@ -474,7 +475,7 @@
     input:['有什么想聊的？','Message your assistant'], attach:['添加附件','Attach files'], model:['模型','Model'],
     reasoning:['推理等级','Reasoning'], r_none:['不思考','Off'], r_minimal:['极低','Minimal'],
     r_low:['低','Low'], r_medium:['中','Medium'], r_high:['高','High'], r_xhigh:['极高','Extra high'],
-    mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'],
+    mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'], slashMenu:['选择技能','Choose a skill'],
     cancel:['停止','Stop'], send:['发送','Send'], close:['关闭','Close'],
     theme:['外观','Appearance'], auto:['跟随系统','System'], light:['浅色','Light'], dark:['深色','Dark'],
     language:['语言','Language'], expand:['回答结束后保持步骤展开','Keep steps open after replies'],
@@ -801,12 +802,17 @@
     const modelMetadata = {};
     const source = agent?.modelMetadata && typeof agent.modelMetadata === 'object' ? agent.modelMetadata : {};
     for (const [id, meta] of Object.entries(source)) modelMetadata[id] = normalizeMetadata(meta, id);
+    const skills = Array.isArray(agent?.skills)
+      ? agent.skills.filter(item => item && typeof item.name === 'string' && item.name)
+        .map(item => ({name:item.name, description:typeof item.description === 'string' ? item.description : ''}))
+      : [];
     return {
       id: agent?.id,
       name: typeof agent?.name === 'string' && agent.name ? agent.name : String(agent?.id ?? ''),
       models: modelList,
       defaultModel,
-      modelMetadata
+      modelMetadata,
+      skills
     };
   }
   function normalizeSession(item) {
@@ -823,6 +829,10 @@
   let stream;
   let status = '';
   let busy = false;
+  let slashOpen = false;
+  let slashOptions = [];
+  let slashIndex = 0;
+  let slashActiveName = '';
   let files = [];
   let offset = 0;
   let listVersion = 0;
@@ -951,6 +961,110 @@
   function currentAgent() {
     const id = el('agents').value;
     return agents.find(agent => agent.id === id) || null;
+  }
+  function closeSlashMenu() {
+    slashOpen = false;
+    slashOptions = [];
+    slashIndex = 0;
+    slashActiveName = '';
+    const menu = el('slash-menu');
+    if (menu) {
+      menu.hidden = true;
+      menu.replaceChildren();
+    }
+    input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-activedescendant');
+  }
+  function updateSlashActive(index) {
+    if (!slashOptions.length) return;
+    slashIndex = (index + slashOptions.length) % slashOptions.length;
+    slashActiveName = slashOptions[slashIndex].name;
+    const menu = el('slash-menu');
+    Array.from(menu.children).forEach((item, i) => {
+      const active = i === slashIndex;
+      item.classList.toggle('active', active);
+      item.setAttribute('aria-selected', String(active));
+    });
+    input.setAttribute('aria-activedescendant', 'slash-option-' + slashIndex);
+    menu.children[slashIndex]?.scrollIntoView({block:'nearest'});
+  }
+  function renderSlashMenu() {
+    const menu = el('slash-menu');
+    menu.replaceChildren(...slashOptions.map((skill, index) => {
+      const item = create('div', null, 'slash-option' + (index === slashIndex ? ' active' : ''));
+      item.id = 'slash-option-' + index;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(index === slashIndex));
+      item.dataset.name = skill.name;
+      item.append(create('strong', '/' + skill.name));
+      if (skill.description) item.append(create('span', skill.description, 'slash-option-desc'));
+      item.onmousedown = event => event.preventDefault();
+      item.onclick = event => {
+        event.preventDefault();
+        selectSlashSkill(index);
+      };
+      return item;
+    }));
+    input.setAttribute('aria-activedescendant', 'slash-option-' + slashIndex);
+  }
+  function updateSlashMenu() {
+    if (busy) {
+      closeSlashMenu();
+      return;
+    }
+    const match = /^\/([a-zA-Z0-9_-]*)$/.exec(input.value);
+    if (!match) {
+      closeSlashMenu();
+      return;
+    }
+    const skills = currentAgent()?.skills || [];
+    if (!skills.length) {
+      closeSlashMenu();
+      return;
+    }
+    const query = match[1].toLowerCase();
+    slashOptions = skills.filter(skill =>
+      skill.name.toLowerCase().includes(query) || skill.description.toLowerCase().includes(query));
+    if (!slashOptions.length) {
+      closeSlashMenu();
+      return;
+    }
+    const exact = query ? slashOptions.findIndex(skill => skill.name.toLowerCase() === query) : -1;
+    const previous = slashOptions.findIndex(skill => skill.name === slashActiveName);
+    slashIndex = exact >= 0 ? exact : (previous >= 0 ? previous : 0);
+    slashActiveName = slashOptions[slashIndex].name;
+    slashOpen = true;
+    renderSlashMenu();
+    input.setAttribute('aria-expanded', 'true');
+    el('slash-menu').hidden = false;
+  }
+  function selectSlashSkill(index = slashIndex) {
+    const skill = slashOptions[index];
+    if (!skill) return;
+    closeSlashMenu();
+    input.value = '/' + skill.name + ' ';
+    input.focus();
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch { /* ignore */ }
+    input.oninput();
+  }
+  function slashKeydown(event) {
+    if (!slashOpen || event.isComposing || event.keyCode === 229) return false;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      updateSlashActive(slashIndex + (event.key === 'ArrowDown' ? 1 : -1));
+      return true;
+    }
+    if (event.key === 'Enter' || event.key === 'Tab') {
+      event.preventDefault();
+      selectSlashSkill(slashIndex);
+      return true;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeSlashMenu();
+      return true;
+    }
+    return false;
   }
   function currentModel() {
     const agent = currentAgent();
@@ -1088,6 +1202,7 @@
     node.classList.toggle('warn', percent >= 80);
   }
   el('agents').onchange = () => {
+    closeSlashMenu();
     models();
     reconcileReasoning({patchSession: !!session});
   };
@@ -1124,6 +1239,7 @@
     send.setAttribute('aria-label', t(key));
   }
   function controls() {
+    if (busy) closeSlashMenu();
     const running = ['running','waiting_user'].includes(status);
     el('mode').hidden = !running;
     if (!running || files.length) el('mode').value = 'queue';
@@ -1139,6 +1255,7 @@
     stream?.close();
     stream = null;
     cancelBottom();
+    closeSlashMenu();
     followBottom = true;
     userScrollIntent = false;
     session = normalizeSession(item);
@@ -1291,8 +1408,14 @@
     if (event.target === messages) userScrollIntent = true;
   });
   const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-  function userMessage(text, attachments = []) {
+  function userMessage(text, attachments = [], skill = '') {
     const bubble = create('div', null, 'user');
+    const skillName = typeof skill === 'string' ? skill.trim() : '';
+    if (skillName) {
+      const tag = create('span', '/' + skillName, 'user-skill');
+      tag.title = '/' + skillName;
+      bubble.append(tag);
+    }
     const items = Array.isArray(attachments) ? attachments : [];
     const valid = [];
     for (const item of items) {
@@ -1331,7 +1454,7 @@
     if (!bubble.childNodes.length) bubble.append(create('div', '', 'user-text'));
     return bubble;
   }
-  function newTurn(id, text, attachments = []) {
+  function newTurn(id, text, attachments = [], skill = '') {
     messages.querySelectorAll('.retry').forEach(item => item.hidden = true);
     const article = create('article');
     const details = create('details', null, 'process');
@@ -1343,7 +1466,7 @@
     const turn = {article,details,summary,steps,prose,actions,text:'',tools:new Map(),manual:false,current:null};
     summary.onclick = () => { turn.manual = true; };
     details.append(summary, steps);
-    article.append(userMessage(text, attachments), details, prose, actions);
+    article.append(userMessage(text, attachments, skill), details, prose, actions);
     messages.append(article);
     turns.set(id, turn);
     return turn;
@@ -1500,7 +1623,7 @@
       el('queued').textContent = queued.size ? t('queued') + ' (' + queued.size + ')' : '';
     }
     if (type === 'user') {
-      newTurn(turnId, data?.text ?? '', data?.attachments);
+      newTurn(turnId, data?.text ?? '', data?.attachments, typeof data?.skill === 'string' ? data.skill : '');
       if (data?.model && currentAgent()?.models.includes(data.model)) {
         el('models').value = data.model;
         syncSelect(el('models'));
@@ -1705,8 +1828,15 @@
   let pending;
   el('sak-form').onsubmit = event => {
     event.preventDefault();
-    const message = input.value.trim();
-    if (!message || busy || !agents.length) return;
+    const trimmed = input.value.trim();
+    if (!trimmed || busy || !agents.length) return;
+    const command = /^\/([a-zA-Z0-9_-]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+    const matched = command
+      ? (currentAgent()?.skills || []).find(skill => skill.name === command[1]) : null;
+    const skill = matched ? matched.name : '';
+    const message = matched ? (command[2] || '').trim() : trimmed;
+    if (!message && !skill) return;
+    closeSlashMenu();
     followBottom = true;
     userScrollIntent = false;
     perform(async () => {
@@ -1715,7 +1845,7 @@
       const level = reasoning;
       const attachments = await Promise.all(files.map(attachment));
       if (!session) {
-        const title = [...message].slice(0, 56).join('');
+        const title = [...(message || '/' + skill)].slice(0, 56).join('');
         const created = normalizeSession(await request('/sessions', {
           title, agentId:el('agents').value, model, reasoningLevel:level
         }));
@@ -1724,7 +1854,7 @@
         created.reasoningLevel = created.reasoningLevel || level;
         select(created, true);
       }
-      const payload = {message, model, mode, attachments, reasoningLevel:reasoning};
+      const payload = {message, skill, model, mode, attachments, reasoningLevel:reasoning};
       const fingerprint = JSON.stringify([session.id,payload]);
       if (pending?.fingerprint !== fingerprint) {
         pending = {fingerprint,id:crypto.getRandomValues(new Uint32Array(4)).join('-')};
@@ -1744,7 +1874,12 @@
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
     updateSend();
+    updateSlashMenu();
   };
+  input.setAttribute('aria-controls', 'slash-menu');
+  input.setAttribute('aria-haspopup', 'listbox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-expanded', 'false');
   async function initialize() {
     notice(t('loading'));
     try {
