@@ -3,6 +3,7 @@ spring:
     mcp:
       client:
         enabled: true
+        request-timeout: 30s
         stdio:
           connections:
             demo:
@@ -18,6 +19,17 @@ spring-agent-kit:
     - id: default
       name: Assistant
       skills: [demo-guide]
-      tools: [mcp_demo_add]
+      tools:
+        - mcp_demo_add
+        - mcp_demo_submit_task
+        - mcp_demo_task_status
+        - mcp_demo_task_result
+        - mcp_demo_task_cancel
+        - mcp_demo_wait_task
       permissions:
         mcp_demo_add: ALLOW
+        mcp_demo_submit_task: ALLOW
+        mcp_demo_task_status: ALLOW
+        mcp_demo_task_result: ALLOW
+        mcp_demo_task_cancel: ALLOW
+        mcp_demo_wait_task: ALLOW
