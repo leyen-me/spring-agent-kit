@@ -31,7 +31,6 @@ if [[ -f "$ROOT_DIR/.env" ]]; then
 fi
 
 PORT="${SERVER_PORT:-${PORT:-8080}}"
-URL="http://localhost:${PORT}/agent"
 
 # 定位 JDK 17 与 Maven
 if [[ -z "${JAVA_HOME:-}" ]] || [[ ! -x "${JAVA_HOME}/bin/java" ]]; then
@@ -45,6 +44,62 @@ fi
 
 info() { printf '==> %s\n' "$*"; }
 err()  { printf '错误: %s\n' "$*" >&2; }
+
+read_ui_path() {
+    local file="$1"
+    [[ -f "$file" ]] || return 0
+    awk '
+        /^[[:space:]]*#/ || /^[[:space:]]*$/ { next }
+        /^spring-agent-kit:[[:space:]]*(#.*)?$/ { root=1; ui=0; next }
+        /^[^[:space:]]/ { root=0; ui=0 }
+        root && /^[[:space:]]+ui:[[:space:]]*(#.*)?$/ { ui=1; next }
+        root && ui && /^[[:space:]]+path:[[:space:]]*/ {
+            line=$0
+            sub(/^[[:space:]]*path:[[:space:]]*/, "", line)
+            sub(/[[:space:]]+#.*$/, "", line)
+            sub(/^#.*$/, "", line)
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+            if ((substr(line, 1, 1) == "\"" && substr(line, length(line), 1) == "\"") ||
+                (substr(line, 1, 1) == "\047" && substr(line, length(line), 1) == "\047")) {
+                line = substr(line, 2, length(line) - 2)
+            }
+            print line
+            exit
+        }
+    ' "$file"
+}
+
+normalize_path() {
+    local path="$1"
+    path="$(printf '%s' "$path" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    if [[ -z "$path" ]]; then
+        return 0
+    fi
+    [[ "$path" == /* ]] || path="/$path"
+    while [[ "$path" != "/" && "$path" == */ ]]; do
+        path="${path%/}"
+    done
+    printf '%s' "$path"
+}
+
+CONFIG_UI_PATH="$(read_ui_path "$DEMO_DIR/src/main/resources/application.yml")"
+RAW_UI_PATH="${SPRING_AGENT_KIT_UI_PATH:-${UI_PATH:-$CONFIG_UI_PATH}}"
+[[ -n "$RAW_UI_PATH" ]] || RAW_UI_PATH="/agent"
+UI_PATH="$(normalize_path "$RAW_UI_PATH")"
+if [[ ! "$UI_PATH" =~ ^(/[a-zA-Z0-9_-]+)+$ ]]; then
+    err "无效的 spring-agent-kit.ui.path（或 SPRING_AGENT_KIT_UI_PATH）: $RAW_UI_PATH"
+    exit 1
+fi
+
+CONTEXT_PATH="$(normalize_path "${SERVER_SERVLET_CONTEXT_PATH:-}")"
+if [[ "$CONTEXT_PATH" == "/" ]]; then
+    CONTEXT_PATH=""
+fi
+if [[ -n "$CONTEXT_PATH" && ! "$CONTEXT_PATH" =~ ^(/[a-zA-Z0-9_-]+)+$ ]]; then
+    err "无效的 SERVER_SERVLET_CONTEXT_PATH: $SERVER_SERVLET_CONTEXT_PATH"
+    exit 1
+fi
+URL="http://localhost:${PORT}${CONTEXT_PATH}${UI_PATH}"
 
 running_pid() {
     [[ -f "$PID_FILE" && ! -L "$PID_FILE" ]] || return 1

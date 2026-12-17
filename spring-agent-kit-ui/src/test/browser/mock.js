@@ -4,6 +4,7 @@ window.onerror = failure;
 window.onunhandledrejection = event => failure(event.reason);
 console.error = failure;
 const requests = [];
+let sessionListCalls = 0;
 const sessionState = {
   id:'00000000-0000-0000-0000-000000000001', title:'Example', agentId:'demo', status:'idle',
   model:'offline', reasoningLevel:'high', updatedAt:'2026-01-01T00:00:00Z'
@@ -31,7 +32,12 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     }
   ]);
   if (url.endsWith('/preferences')) return Response.json({reasoningLevel:'high'});
-  if (url.includes('/sessions?')) return Response.json([{...sessionState}]);
+  if (url.includes('/sessions?')) {
+    const query = new URL(url, location.href).searchParams.get('q') || '';
+    if (query) return Response.json([]);
+    sessionListCalls++;
+    return Response.json(sessionListCalls === 1 ? [] : [{...sessionState}]);
+  }
   if (url.endsWith('/sessions') && method === 'POST') {
     Object.assign(sessionState, {
       title:input.title || sessionState.title,

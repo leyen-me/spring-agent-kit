@@ -267,6 +267,16 @@
     return;
   }
   await until(() => byId('reasoning').options.length > 0 && byId('sessions').childNodes.length > 0, 'UI did not initialize');
+  const assertEmptyCentered = (node, message) => {
+    assert(node && getComputedStyle(node).textAlign === 'center', message + ' should be centered text');
+    const rect = node.getBoundingClientRect();
+    const container = byId('sessions').getBoundingClientRect();
+    assert(Math.abs((rect.left + rect.width / 2) - (container.left + container.width / 2)) <= 2,
+      message + ' should be horizontally centered');
+    assert(parseFloat(getComputedStyle(node).paddingTop) >= 16, message + ' should have vertical spacing');
+  };
+  assertEmptyCentered(byId('sessions').querySelector('.empty-state'), 'Initial empty state');
+  assert(byId('sessions').querySelectorAll('button').length === 0, 'Empty session list should not render rows');
   assert(byId('suggestions').children.length === 3, 'Missing suggestions');
   assert(byId('theme').previousElementSibling?.classList.contains('sak-select'), 'Missing custom select wrapper');
   assert(byId('theme').classList.contains('sak-native-select'), 'Native select must remain as hidden source of truth');
@@ -298,6 +308,16 @@
   assert(!byId('clear-query').hidden, 'Search clear button should appear with a query');
   byId('clear-query').click();
   assert(query.value === '' && byId('clear-query').hidden, 'Search clear button should clear the query');
+  query.value = 'zzzz';
+  query.dispatchEvent(new Event('input'));
+  byId('filter').dispatchEvent(new Event('change'));
+  await until(() => byId('sessions').querySelector('.empty-state'), 'Empty search state missing');
+  assertEmptyCentered(byId('sessions').querySelector('.empty-state'), 'Search empty state');
+  query.value = '';
+  query.dispatchEvent(new Event('input'));
+  byId('filter').dispatchEvent(new Event('change'));
+  await until(() => byId('sessions').querySelector('button'), 'Sessions did not render after clearing search');
+  assert(!byId('sessions').querySelector('.empty-state'), 'Empty state should disappear when sessions exist');
   query.blur();
   if (mobile) byId('hide-nav').click();
   const mainHeader = document.querySelector('main>header');

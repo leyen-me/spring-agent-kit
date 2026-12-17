@@ -168,13 +168,15 @@ Demo MCP 服务还演示了异步长任务模式，提供以下工具（Agent �
 
 ```bash
 cp .env.example .env      # 填好自己的 OPENAI_API_KEY 等配置，脚本会自动加载
-./agentctl.sh start       # 构建并在后台启动，就绪后输出 http://localhost:8080/agent
+./agentctl.sh start       # 构建并在后台启动，就绪后输出实际 UI 地址（例如 http://localhost:8080/assistant）
 ./agentctl.sh status      # 查看运行状态（PID + HTTP 状态码）
 ./agentctl.sh logs        # 实时查看日志（Ctrl+C 退出查看，不影响服务）
 ./agentctl.sh restart     # 重新构建并重启
 ./agentctl.sh stop        # 停止服务
 ```
 
+- `agentctl.sh` 的访问地址会自动读取 `samples/spring-agent-kit-demo/src/main/resources/application.yml` 中的 `spring-agent-kit.ui.path`（默认 `/agent`），也可用环境变量 `SPRING_AGENT_KIT_UI_PATH`（或 `UI_PATH`）覆盖。
+- 若应用配置了 Servlet context path（`SERVER_SERVLET_CONTEXT_PATH`），脚本会将此前缀拼入就绪检查与状态 URL。
 - 运行产物、PID、日志都在 `.run/` 目录下（已忽略提交）
 - `SKIP_BUILD=1 ./agentctl.sh start` 可跳过构建直接启动
 - VS Code 用户：`终端 → 运行任务`（Terminal → Run Task）里已有 `agent: start / stop / restart / status / logs` 五个任务

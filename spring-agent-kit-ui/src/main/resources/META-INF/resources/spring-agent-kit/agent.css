@@ -44,6 +44,7 @@ aside section { display:flex; flex-direction:column; flex:1; min-height:0; overf
 #sessions { flex:1; min-height:0; width:100%; overflow-y:auto; overflow-x:hidden }
 #sessions button { width:100%; display:block; text-align:left; padding:10px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 #sessions small { margin-left:6px }
+#sessions .empty-state { display:block; width:100%; margin:0; padding:24px 12px; text-align:center; color:var(--muted); font-size:13px; line-height:1.5; white-space:normal; overflow-wrap:anywhere }
 #sessions .active { background:var(--tint); color:var(--accent); font-weight:550 }
 aside footer { padding:12px 0; border-top:1px solid var(--line); justify-content:space-between }
 #resize { position:absolute; right:0; top:0; bottom:0; width:5px; cursor:ew-resize; touch-action:none }

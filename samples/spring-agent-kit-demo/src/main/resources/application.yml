@@ -13,7 +13,6 @@ spring:
           model: ${OPENAI_MODEL:gpt-4o-mini}
     mcp:
       client:
-        # 默认不连接 MCP；使用 SPRING_PROFILES_ACTIVE=mcp 启用本地 stdio 示例
         enabled: false
 
 spring-agent-kit:
@@ -31,3 +30,4 @@ spring-agent-kit:
   ui:
     title: Spring Agent Kit Demo
     accent-color: ${UI_ACCENT_COLOR:}
+    path: /assistant

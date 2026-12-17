@@ -933,7 +933,7 @@
         el('sessions').append(row);
       }
       el('more').hidden = items.length < 100;
-      if (!el('sessions').children.length && el('more').hidden) el('sessions').append(create('small', t('empty')));
+      if (!el('sessions').children.length) el('sessions').append(create('div', t('empty'), 'empty-state'));
     } catch (error) {
       if (version === listVersion) el('sessions').append(button(t('retry'), () => list()));
     }
