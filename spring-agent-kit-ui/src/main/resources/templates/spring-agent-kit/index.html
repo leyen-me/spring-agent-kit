@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta th:if="${_csrf != null}" name="csrf" th:content="${_csrf.token}" th:attr="data-header=${_csrf.headerName}">
     <title th:text="${title}">Spring Agent Kit</title>
-    <link rel="stylesheet" th:href="@{/spring-agent-kit/agent.css}">
+    <link rel="stylesheet" th:href="@{/spring-agent-kit/agent.css(v=${cssVersion})}">
 </head>
 <body>
 <div id="sak-app" th:attr="data-api=@{${apiPath}},data-pdf=${pdf}">
@@ -104,6 +104,6 @@
         <button data-t="exportChat" id="export"></button>
     </dialog>
 </div>
-<script th:src="@{/spring-agent-kit/agent.js}" defer></script>
+<script th:src="@{/spring-agent-kit/agent.js(v=${jsVersion})}" defer></script>
 </body>
 </html>

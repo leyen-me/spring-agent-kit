@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -117,8 +118,14 @@ class SessionControllerTest {
 			assertThat(response.statusCode()).as(path).isEqualTo(200);
 			assertThat(response.headers().firstValue("Cache-Control")).as(path).hasValueSatisfying(
 					value -> assertThat(value).contains("no-store"));
-			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"");
+			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"")
+					.containsPattern("/spring-agent-kit/agent\\.css\\?v=[0-9a-f]{16}")
+					.containsPattern("/spring-agent-kit/agent\\.js\\?v=[0-9a-f]{16}");
 		}
+		byte[] content = "asset".getBytes(StandardCharsets.UTF_8);
+		String hash = AgentUiController.contentVersion(content);
+		assertThat(hash).matches("[0-9a-f]{16}").isEqualTo(AgentUiController.contentVersion(content));
+		assertThat(hash).isNotEqualTo(AgentUiController.contentVersion("changed".getBytes(StandardCharsets.UTF_8)));
 		HttpClient anonymous = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
 		var scoped = anonymous.send(
 				HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/agent/c/" + sessionId)).build(),

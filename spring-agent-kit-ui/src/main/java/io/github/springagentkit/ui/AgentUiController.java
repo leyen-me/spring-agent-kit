@@ -1,6 +1,9 @@
 package io.github.springagentkit.ui;
 
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -15,6 +18,7 @@ import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
@@ -52,6 +56,10 @@ public class AgentUiController {
 
 	private final boolean pdf;
 
+	private final String cssVersion;
+
+	private final String jsVersion;
+
 	public AgentUiController(AgentService agentService, AgentUiProperties properties) {
 		this(agentService, properties, request -> null, false);
 	}
@@ -61,6 +69,28 @@ public class AgentUiController {
 		this.users = users;
 		this.agentService = agentService;
 		this.properties = properties;
+		this.cssVersion = assetVersion("META-INF/resources/spring-agent-kit/agent.css");
+		this.jsVersion = assetVersion("META-INF/resources/spring-agent-kit/agent.js");
+	}
+
+	static String assetVersion(String path) {
+		try (var input = new ClassPathResource(path).getInputStream()) {
+			return contentVersion(input.readAllBytes());
+		}
+		catch (IOException | RuntimeException ex) {
+			logger.warn("Unable to version built-in asset {}", path);
+			return "0";
+		}
+	}
+
+	static String contentVersion(byte[] content) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256").digest(content);
+			return HexFormat.of().formatHex(digest).substring(0, 16);
+		}
+		catch (NoSuchAlgorithmException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	@GetMapping({ "${spring-agent-kit.ui.path:/agent}", "${spring-agent-kit.ui.path:/agent}/" })
@@ -96,6 +126,8 @@ public class AgentUiController {
 		model.addAttribute("suggestions", properties.getSuggestions());
 		model.addAttribute("title", this.properties.getTitle());
 		model.addAttribute("apiPath", this.properties.getNormalizedPath() + "/api/chat");
+		model.addAttribute("cssVersion", this.cssVersion);
+		model.addAttribute("jsVersion", this.jsVersion);
 		return "spring-agent-kit/index";
 	}
 

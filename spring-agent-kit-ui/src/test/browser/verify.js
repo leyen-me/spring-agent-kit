@@ -43,6 +43,61 @@
       actions[1].click();
       await until(() => location.pathname === '/agent/c/00000000-0000-0000-0000-000000000002',
         'Fork should update the session route');
+      await tick();
+      let eventId = 1;
+      for (let i = 0; i < 3; i++) {
+        connection.emit(eventId++, 'user', {text:'Turn ' + i});
+        connection.emit(eventId++, 'reasoning', {text:'Reasoning detail '.repeat(30)});
+        connection.emit(eventId++, 'delta', {text:'Answer paragraph '.repeat(40)});
+        connection.emit(eventId++, 'tool', {id:'tool' + i, name:'search', status:'succeeded'});
+        connection.emit(eventId++, 'done', {});
+      }
+      connection.emit(eventId++, 'user', {text:'Streaming turn'});
+      for (let i = 0; i < 6; i++) {
+        connection.emit(eventId++, 'reasoning', {text:'Thinking block ' + i + ' ' + 'detail '.repeat(20)});
+        connection.emit(eventId++, 'delta', {text:'Content block ' + i + ' ' + 'word '.repeat(40) + '\n\n'});
+        connection.emit(eventId++, 'tool', {id:'live' + i, name:'stream', status:'running'});
+      }
+      await frame();
+      await frame();
+      await tick(150);
+      const scroller = byId('sak-messages');
+      const distance = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+      assert(distance() <= 2, 'Long session should settle at bottom, distance=' + distance());
+      assert(byId('bottom').hidden, 'Scroll-to-bottom button should stay hidden while following');
+      scroller.dispatchEvent(new WheelEvent('wheel', {deltaY:-240, bubbles:true}));
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - 400);
+      scroller.dispatchEvent(new Event('scroll'));
+      await frame();
+      assert(!byId('bottom').hidden, 'User scroll-up should stop auto-follow and show button');
+      connection.emit(eventId++, 'delta', {text:'More streamed text '.repeat(40)});
+      await frame();
+      await tick(80);
+      assert(!byId('bottom').hidden, 'Auto-follow should stay paused after user scroll-up');
+      byId('bottom').click();
+      await frame();
+      await tick(120);
+      assert(distance() <= 2, 'Clicking scroll-to-bottom should land at bottom, distance=' + distance());
+      assert(byId('bottom').hidden, 'Clicking scroll-to-bottom should hide it');
+      connection.emit(eventId++, 'delta', {text:'Follow-up '.repeat(40)});
+      await frame();
+      await frame();
+      await tick(120);
+      assert(distance() <= 2, 'Auto-follow should resume after clicking scroll-to-bottom, distance=' + distance());
+      scroller.dispatchEvent(new WheelEvent('wheel', {deltaY:-240, bubbles:true}));
+      scroller.scrollTop = Math.max(0, scroller.scrollTop - 400);
+      scroller.dispatchEvent(new Event('scroll'));
+      await frame();
+      assert(!byId('bottom').hidden, 'Second scroll-up should show button');
+      scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight - 20;
+      scroller.dispatchEvent(new Event('scroll'));
+      await frame();
+      assert(byId('bottom').hidden, 'Scrolling near bottom should restore follow');
+      connection.emit(eventId++, 'delta', {text:'Near bottom follow '.repeat(40)});
+      await frame();
+      await frame();
+      await tick(120);
+      assert(distance() <= 2, 'Auto-follow should resume near bottom, distance=' + distance());
     }
     if (mobile) byId('show-nav').click();
     byId('new').click();
@@ -336,6 +391,9 @@
   const tall = document.createElement('div');
   tall.style.height = '2000px';
   scroller.append(tall);
+  await frame();
+  await tick(80);
+  scroller.dispatchEvent(new WheelEvent('wheel', {deltaY:-240, bubbles:true}));
   scroller.scrollTop = 0;
   scroller.dispatchEvent(new Event('scroll'));
   assert(!byId('bottom').hidden, 'Scroll-to-bottom button should show when scrolled away');

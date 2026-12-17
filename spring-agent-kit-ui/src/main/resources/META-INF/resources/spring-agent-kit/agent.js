@@ -862,6 +862,8 @@
     stream?.close();
     stream = null;
     cancelBottom();
+    followBottom = true;
+    userScrollIntent = false;
     session = normalizeSession(item);
     turns.clear();
     queued.clear();
@@ -869,6 +871,7 @@
     usage = [0,0,0,0];
     lastUsage = null;
     updateUsage();
+    messages.querySelectorAll('.content-block, .reasoning-block').forEach(cancelFrame);
     messages.replaceChildren();
     messages.scrollTop = 0;
     el('bottom').hidden = true;
@@ -935,9 +938,19 @@
     };
   }
 
-  const bottom = () => messages.scrollTop = messages.scrollHeight;
+  const BOTTOM_THRESHOLD = 72;
+  let followBottom = true;
+  let userScrollIntent = false;
+  let pendingRenderFrames = 0;
   let bottomFrame = 0;
   let bottomTimer = 0;
+  function bottom() {
+    followBottom = true;
+    userScrollIntent = false;
+    el('bottom').hidden = true;
+    messages.scrollTop = messages.scrollHeight;
+    if (pendingRenderFrames > 0) scheduleBottom();
+  }
   function cancelBottom() {
     if (bottomFrame) {
       cancelAnimationFrame(bottomFrame);
@@ -949,18 +962,57 @@
     }
   }
   function scheduleBottom() {
-    if (bottomFrame || bottomTimer) return;
+    if (!followBottom) return;
+    cancelBottom();
     const run = () => {
       cancelBottom();
-      if (el('bottom').hidden) bottom();
+      if (!followBottom) return;
+      if (pendingRenderFrames > 0) {
+        scheduleBottom();
+        return;
+      }
+      bottom();
     };
     bottomFrame = requestAnimationFrame(run);
     bottomTimer = setTimeout(run, 40);
   }
-  el('bottom').onclick = bottom;
+  el('bottom').onclick = () => bottom();
   messages.onscroll = () => {
-    el('bottom').hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 72;
+    const distance = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+    if (distance < BOTTOM_THRESHOLD) {
+      followBottom = true;
+      userScrollIntent = false;
+      el('bottom').hidden = true;
+      return;
+    }
+    if ((bottomFrame || bottomTimer || pendingRenderFrames > 0) && !userScrollIntent) return;
+    followBottom = false;
+    el('bottom').hidden = false;
   };
+  messages.addEventListener('wheel', event => {
+    if (event.deltaY < 0) userScrollIntent = true;
+    else if (event.deltaY > 0) userScrollIntent = false;
+  }, {passive:true});
+  let touchY = null;
+  messages.addEventListener('touchstart', event => {
+    touchY = event.touches?.[0]?.clientY ?? null;
+  }, {passive:true});
+  messages.addEventListener('touchmove', event => {
+    const y = event.touches?.[0]?.clientY;
+    if (touchY == null || y == null) return;
+    if (y > touchY) userScrollIntent = true;
+    else if (y < touchY) userScrollIntent = false;
+    touchY = y;
+  }, {passive:true});
+  messages.addEventListener('touchend', () => { touchY = null; }, {passive:true});
+  messages.addEventListener('touchcancel', () => { touchY = null; }, {passive:true});
+  messages.addEventListener('keydown', event => {
+    if (['ArrowUp','PageUp','Home'].includes(event.key)) userScrollIntent = true;
+    else if (['ArrowDown','PageDown','End'].includes(event.key)) userScrollIntent = false;
+  });
+  messages.addEventListener('pointerdown', event => {
+    if (event.target === messages) userScrollIntent = true;
+  });
   function newTurn(id, text) {
     messages.querySelectorAll('.retry').forEach(item => item.hidden = true);
     const article = create('article');
@@ -997,9 +1049,15 @@
       clearTimeout(node._timer);
       node._timer = 0;
     }
+    if (node._renderPending) {
+      node._renderPending = false;
+      pendingRenderFrames = Math.max(0, pendingRenderFrames - 1);
+    }
   }
   function scheduleNodeFrame(node, render) {
     if (node._frame || node._timer) return;
+    node._renderPending = true;
+    pendingRenderFrames++;
     let active = true;
     const run = () => {
       if (!active) return;
@@ -1111,7 +1169,7 @@
   const BREAK_EVENTS = new Set(['tool','task','plan','steered','compaction','permission','question',
     'answered','final','done','error','cancelled']);
   function receive({type, data, turnId}) {
-    const follow = el('bottom').hidden;
+    const follow = followBottom;
     if (type === 'queued') queued.set(turnId, data.text);
     if (type === 'steered' || type === 'user' || type === 'cancelled') queued.delete(turnId);
     if (['user','queued','steered','cancelled'].includes(type)) {
@@ -1331,6 +1389,8 @@
     event.preventDefault();
     const message = input.value.trim();
     if (!message || busy || !agents.length) return;
+    followBottom = true;
+    userScrollIntent = false;
     perform(async () => {
       const model = el('models').value;
       const mode = el('mode').value;
