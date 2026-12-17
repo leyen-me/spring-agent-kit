@@ -124,6 +124,32 @@
       assert(prose.textContent.includes('<script>alert(1)<\/script>')
         && prose.textContent.includes('<img src=x onerror=alert(1)>'), 'Raw HTML should remain literal text');
       assert(document.querySelector('main').scrollWidth <= innerWidth, 'Markdown should not overflow horizontally');
+      const pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+      connection.emit(eventId++, 'user', {
+        text:'这是什么图片？',
+        attachments:[
+          {name:'pixel.png', mimeType:'image/png', data:pixelPng},
+          {name:'notes.pdf', mimeType:'application/pdf', data:'JVBERi0xLjQK'},
+          {name:'inline.svg', mimeType:'image/svg+xml', data:'PHN2Zz48L3N2Zz4='},
+          null,
+          {name:'bad.png', mimeType:'image/png', data:'not base64 !!!'},
+          {name:123, mimeType:'image/png', data:pixelPng}
+        ]
+      });
+      await frame();
+      const attachmentBubble = document.querySelector('article:last-child .user');
+      const userImage = attachmentBubble.querySelector('img');
+      assert(userImage && userImage.getAttribute('src') === 'data:image/png;base64,' + pixelPng
+        && userImage.alt === 'pixel.png', 'User image attachment missing');
+      assert(attachmentBubble.querySelector('.user-text')?.textContent === '这是什么图片？',
+        'User message text missing alongside attachments');
+      const chips = attachmentBubble.querySelectorAll('.user-attachment');
+      assert(chips.length === 2 && attachmentBubble.textContent.includes('notes.pdf')
+        && attachmentBubble.textContent.includes('inline.svg'),
+        'Non-image attachment chips missing');
+      assert(attachmentBubble.querySelectorAll('img').length === 1, 'Malformed or unsafe attachments should be ignored');
+      assert(!attachmentBubble.querySelector('[onerror]'), 'Attachment rendering must not create event handlers');
+      assert(document.querySelector('main').scrollWidth <= innerWidth, 'Attachments should not overflow horizontally');
       for (let i = 0; i < 3; i++) {
         connection.emit(eventId++, 'user', {text:'Turn ' + i});
         connection.emit(eventId++, 'reasoning', {text:'Reasoning detail '.repeat(30)});

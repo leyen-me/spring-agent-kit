@@ -113,6 +113,16 @@ class SessionModelSelectionTest {
 				.contains(text));
 	}
 
+	private JsonNode userEvent(HttpClient client, String id) throws Exception {
+		var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/agent/api/sessions/" + id + "/events"))
+				.timeout(Duration.ofSeconds(5)).build();
+		try (var lines = client.send(request, HttpResponse.BodyHandlers.ofLines()).body()) {
+			String line = lines.filter(item -> item.startsWith("data:") && item.contains("\"type\":\"user\""))
+					.findFirst().orElseThrow();
+			return this.json.readTree(line.substring(5));
+		}
+	}
+
 	@Test
 	void validatesReasoningAndInheritsSavedPreference() throws Exception {
 		HttpClient client = client();
@@ -187,6 +197,94 @@ class SessionModelSelectionTest {
 		assertThat(RUNS).isNotEmpty();
 		assertThat(RUNS.get(RUNS.size() - 1).model()).isEqualTo("vision");
 		assertThat(RUNS.get(RUNS.size() - 1).reasoningLevel()).isEqualTo("medium");
+	}
+
+	@Test
+	void userEventsIncludeImageAndTextAttachmentsForReplay() throws Exception {
+		HttpClient client = client();
+		JsonNode session = createSession(client,
+				"{\"title\":\"files\",\"agentId\":\"chat\",\"model\":\"vision\"}");
+		String id = session.get("id").asString();
+		call(client, "POST", "/sessions/" + id + "/messages", """
+				{"message":"see files","model":"vision","attachments":[
+				{"name":"a.png","mimeType":"image/png","data":"aGVsbG8="},
+				{"name":"b.txt","mimeType":"text/plain","data":"dGV4dA=="}]}
+				""", 200);
+		awaitDone(client, id, "see files");
+
+		JsonNode event = userEvent(client, id);
+		JsonNode data = event.get("data");
+		assertThat(data.get("text").asString()).isEqualTo("see files");
+		assertThat(data.get("model").asString()).isEqualTo("vision");
+		JsonNode attachments = data.get("attachments");
+		assertThat(attachments.isArray()).isTrue();
+		assertThat(attachments.size()).isEqualTo(2);
+		assertThat(attachments.get(0).get("name").asString()).isEqualTo("a.png");
+		assertThat(attachments.get(0).get("mimeType").asString()).isEqualTo("image/png");
+		assertThat(attachments.get(0).get("data").asString()).isEqualTo("aGVsbG8=");
+		assertThat(attachments.get(1).get("name").asString()).isEqualTo("b.txt");
+		assertThat(attachments.get(1).get("mimeType").asString()).isEqualTo("text/plain");
+		assertThat(attachments.get(1).get("data").asString()).isEqualTo("dGV4dA==");
+	}
+
+	@Test
+	void forkAndImportPreserveAttachmentsAndValidateImports() throws Exception {
+		HttpClient client = client();
+		JsonNode session = createSession(client,
+				"{\"title\":\"files\",\"agentId\":\"chat\",\"model\":\"vision\"}");
+		String id = session.get("id").asString();
+		String submitted = call(client, "POST", "/sessions/" + id + "/messages", """
+				{"message":"see image","model":"vision","attachments":[
+				{"name":"a.png","mimeType":"image/png","data":"aGVsbG8="}]}
+				""", 200);
+		String turnId = this.json.readTree(submitted).get("turnId").asString();
+		awaitDone(client, id, "see image");
+
+		String exported = call(client, "GET", "/sessions/" + id + "/export", null, 200);
+		JsonNode exportedArchive = this.json.readTree(exported);
+		assertAttachment(exportedArchive.get("turns").get(0).get("attachments"));
+
+		JsonNode forked = this.json.readTree(call(client, "POST", "/sessions/" + id + "/fork",
+				this.json.writeValueAsString(Map.of("turnId", turnId)), 200));
+		String forkId = forked.get("id").asString();
+		assertThat(forkId).isNotEqualTo(id);
+		JsonNode forkEvent = userEvent(client, forkId);
+		assertThat(forkEvent.get("data").get("text").asString()).isEqualTo("see image");
+		assertAttachment(forkEvent.get("data").get("attachments"));
+		assertThat(call(client, "GET", "/sessions/" + forkId + "/export", null, 200))
+				.contains("see image", "ok", "aGVsbG8=");
+
+		JsonNode imported = this.json.readTree(call(client, "POST", "/sessions/import", exported, 200));
+		JsonNode importedEvent = userEvent(client, imported.get("id").asString());
+		assertThat(importedEvent.get("data").get("text").asString()).isEqualTo("see image");
+		assertAttachment(importedEvent.get("data").get("attachments"));
+
+		JsonNode legacy = this.json.readTree(call(client, "POST", "/sessions/import", """
+				{"title":"legacy","agentId":"chat","turns":[{"message":"hello","result":"world"}]}
+				""", 200));
+		JsonNode legacyEvent = userEvent(client, legacy.get("id").asString());
+		assertThat(legacyEvent.get("data").get("attachments").isArray()).isTrue();
+		assertThat(legacyEvent.get("data").get("attachments").size()).isZero();
+
+		Map<String, Object> badMime = Map.of("name", "a.exe", "mimeType", "application/octet-stream", "data",
+				"aGVsbG8=");
+		Map<String, Object> badName = Map.of("name", "../evil.txt", "mimeType", "text/plain", "data", "aGVsbG8=");
+		Map<String, Object> badPdf = Map.of("name", "a.pdf", "mimeType", "application/pdf", "data", "aGVsbG8=");
+		List<Map<String, Object>> tooMany = List.of(badName, badName, badName, badName, badName);
+		for (List<Map<String, Object>> attachments : List.of(List.of(badMime), List.of(badName), List.of(badPdf),
+				tooMany)) {
+			String archive = this.json.writeValueAsString(Map.of("title", "bad", "agentId", "chat", "turns",
+					List.of(Map.of("message", "hi", "result", "ok", "attachments", attachments))));
+			call(client, "POST", "/sessions/import", archive, 400);
+		}
+	}
+
+	private static void assertAttachment(JsonNode attachments) {
+		assertThat(attachments.isArray()).isTrue();
+		assertThat(attachments.size()).isEqualTo(1);
+		assertThat(attachments.get(0).get("name").asString()).isEqualTo("a.png");
+		assertThat(attachments.get(0).get("mimeType").asString()).isEqualTo("image/png");
+		assertThat(attachments.get(0).get("data").asString()).isEqualTo("aGVsbG8=");
 	}
 
 	@Test

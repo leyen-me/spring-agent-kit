@@ -1,9 +1,13 @@
 package io.github.springagentkit.ui;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import io.github.springagentkit.core.AgentAttachment;
 import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.ModelInfo;
@@ -38,7 +42,12 @@ final class SessionController {
 			String reasoningLevel) {}
 	record Answer(String interactionId, String answer) {}
 	record Fork(String turnId) {}
-	record Pair(String message, String result) {}
+	record Pair(String message, String result, List<AgentAttachment> attachments) {
+		Pair {
+			attachments = attachments == null ? List.of()
+					: Collections.unmodifiableList(new ArrayList<>(attachments));
+		}
+	}
 	record Archive(String title, String agentId, List<Pair> turns) {}
 
 	private final AgentUserProvider users;
@@ -187,10 +196,13 @@ final class SessionController {
 			long end = through == null ? Long.MAX_VALUE : db.query(
 					"SELECT seq FROM sak_turns WHERE session_id=? AND id=? AND state='done'", rs -> rs.getLong(1), id, through)
 					.stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-			var pairs = db.query("""
-					SELECT prompt,result FROM sak_turns WHERE session_id=? AND seq<=? AND state='done' ORDER BY seq LIMIT 1001
-					""", rs -> new Pair(rs.getString(1), rs.getString(2)), id, end);
-			check(pairs.size() <= 1000);
+			var turns = db.query("""
+					SELECT * FROM sak_turns WHERE session_id=? AND seq<=? AND state='done' ORDER BY seq LIMIT 1001
+					""", Db::turn, id, end);
+			check(turns.size() <= 1000);
+			var pairs = turns.stream()
+					.map(turn -> new Pair(turn.input().message(), turn.result(), turn.input().attachments()))
+					.toList();
 			return new Archive(s.title(), s.agentId(), pairs);
 		});
 	}
@@ -198,12 +210,54 @@ final class SessionController {
 	@PostMapping(value = "/sessions/{id}/fork", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Session fork(HttpServletRequest request, @PathVariable UUID id, @RequestBody Fork body) {
 		String user = owner(request);
-		return restore(user, archive(user, id.toString(), body.turnId()));
+		return store.transaction(db -> {
+			Session source = db.owned(user, id.toString());
+			long end = body.turnId() == null ? Long.MAX_VALUE : db.query(
+					"SELECT seq FROM sak_turns WHERE session_id=? AND id=? AND state='done'", rs -> rs.getLong(1),
+					source.id(), body.turnId()).stream().findFirst()
+					.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+			var turns = db.doneTurns(source.id(), end);
+			check(turns.size() <= 1000);
+			AgentInfo agent = runtime.agent(source.agentId());
+			String model = SessionModels.defaultModel(agent);
+			String reasoningLevel = SessionModels.supportedOrNone(SessionModels.info(agent, model), db.preference(user));
+			Session forked = db.create(user, title(source.title()), agent.id(), model, reasoningLevel);
+			Map<String, String> turnIds = new LinkedHashMap<>();
+			for (SessionStore.TurnRow turn : turns) {
+				turnIds.put(turn.id(), UUID.randomUUID().toString());
+			}
+			for (SessionStore.TurnRow turn : turns) {
+				db.copyTurn(turn, turnIds.get(turn.id()), forked.id());
+			}
+			long eventNo = 0;
+			for (SessionStore.Event event : db.allEvents(source.id())) {
+				String turnId = turnIds.get(event.turnId());
+				if (turnId == null) {
+					continue;
+				}
+				eventNo++;
+				db.insertEvent(forked.id(), eventNo, new SessionStore.Event(eventNo, event.type(), turnId,
+						remapData(event.data(), turnIds)));
+			}
+			db.syncEvents(forked.id(), eventNo);
+			return db.owned(user, forked.id());
+		});
 	}
 
 	@PostMapping(value = "/sessions/import", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Session importSession(HttpServletRequest request, @RequestBody Archive archive) {
 		return restore(owner(request), archive);
+	}
+
+	static Map<String, Object> remapData(Map<String, Object> source, Map<String, String> turnIds) {
+		var data = source == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<>(source);
+		if (data.get("parentId") instanceof String parentId) {
+			String remapped = turnIds.get(parentId);
+			if (remapped != null) {
+				data.put("parentId", remapped);
+			}
+		}
+		return data;
 	}
 
 	private Session restore(String user, Archive archive) {
@@ -214,14 +268,16 @@ final class SessionController {
 			check(item != null && item.message() != null && !item.message().isBlank() && item.result() != null);
 			length += (long) item.message().length() + item.result().length();
 			check(item.message().length() <= 65536 && length <= 5_000_000);
+			SessionInput.validateAttachments(item.attachments(), true);
 		}
 		return store.transaction(db -> {
 			String model = SessionModels.defaultModel(agent);
 			String reasoningLevel = SessionModels.supportedOrNone(SessionModels.info(agent, model), db.preference(user));
 			Session session = db.create(user, title(archive.title()), agent.id(), model, reasoningLevel);
 			for (Pair pair : archive.turns()) {
-				var turn = db.insert(session, new SessionInput(pair.message(), null, null, null, null));
-				db.emit(turn, "user", Map.of("text", pair.message()));
+				var turn = db.insert(session, new SessionInput(pair.message(), null, null, null, pair.attachments()));
+				db.emit(turn, "user",
+						Map.of("text", pair.message(), "model", "", "attachments", pair.attachments()));
 				db.emit(turn, "final", Map.of("text", pair.result()));
 				db.finish(turn, "done", pair.result());
 			}

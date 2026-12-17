@@ -7,9 +7,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 import io.github.springagentkit.core.AgentChannel;
 import io.github.springagentkit.core.AgentEngine;
@@ -55,6 +57,19 @@ class SessionControllerTest {
 
 				@Override
 				public void run(AgentRun request, AgentChannel channel) {
+					if (request.message().equals("rich")) {
+						channel.emit("reasoning", Map.of("text", "thinking"));
+						channel.emit("plan", Map.of("text", "- [ ] check"));
+						channel.emit("tool", Map.of("id", "call-1", "name", "lookup", "status", "done"));
+						channel.emit("delta", Map.of("text", "partial "));
+						channel.emit("usage", Map.of("input", 10, "output", 5, "cacheRead", 0, "cacheWrite", 0));
+						channel.emit("compaction", Map.of("before", 100, "after", 40));
+						channel.emit("task", Map.of("id", "task-1", "name", "job", "status", "done"));
+						String answer = channel.ask("question", Map.of("text", "why?"));
+						channel.emit("delta", Map.of("text", answer));
+						channel.emit("final", Map.of("text", "rich answer " + answer));
+						return;
+					}
 					String reply = request.message().equals("ask") ? channel.ask("question", Map.of("text", "why?"))
 							: request.history().size() + request.message();
 					channel.emit("delta", Map.of("text", reply));
@@ -88,6 +103,27 @@ class SessionControllerTest {
 
 	private String create() throws Exception {
 		return "/" + json.readTree(send("", "{}", 200)).get("id").asString();
+	}
+
+	private List<tools.jackson.databind.JsonNode> eventsUntil(String path, Predicate<tools.jackson.databind.JsonNode> stop)
+			throws Exception {
+		List<tools.jackson.databind.JsonNode> events = new ArrayList<>();
+		var stream = request(path + "/events").build();
+		try (var lines = client.send(stream, HttpResponse.BodyHandlers.ofLines()).body()) {
+			var iterator = lines.iterator();
+			while (iterator.hasNext()) {
+				String line = iterator.next();
+				if (!line.startsWith("data:")) {
+					continue;
+				}
+				var event = this.json.readTree(line.substring(5));
+				events.add(event);
+				if (stop.test(event)) {
+					break;
+				}
+			}
+		}
+		return events;
 	}
 
 	@Test
@@ -196,6 +232,69 @@ class SessionControllerTest {
 		assertThat(copy).doesNotContain(path.substring(1));
 		send(path + "/fork", "{}", 200);
 		send(path + "/retry", "{}", 409);
+	}
+
+	@Test
+	void forkPreservesFullTurnEventsAttachmentsAndExcludesLaterTurns() throws Exception {
+		String path = create();
+		String submitted = send(path + "/messages", """
+				{"message":"rich","attachments":[{"name":"note.txt","mimeType":"text/plain","data":"aGVsbG8="}]}
+				""", 200);
+		String firstTurnId = this.json.readTree(submitted).get("turnId").asString();
+		await().untilAsserted(() -> assertThat(send(path, null, 200)).contains("waiting_user"));
+		var waiting = eventsUntil(path, event -> "question".equals(event.get("type").asString()));
+		String interactionId = waiting.get(waiting.size() - 1).get("data").get("interactionId").asString();
+		send(path + "/answers", this.json.writeValueAsString(Map.of("interactionId", interactionId, "answer", "yes")),
+				200);
+		await().untilAsserted(() -> assertThat(send(path + "/export", null, 200)).contains("rich answer yes"));
+
+		List<tools.jackson.databind.JsonNode> sourceEvents = eventsUntil(path,
+				event -> "done".equals(event.get("type").asString())
+						&& "rich answer yes".equals(event.get("data").get("text").asString()));
+		send(path + "/messages", "{\"message\":\"later\"}", 200);
+		await().untilAsserted(() -> assertThat(send(path + "/export", null, 200)).contains("later"));
+
+		String forked = send(path + "/fork", this.json.writeValueAsString(Map.of("turnId", firstTurnId)), 200);
+		String forkPath = "/" + this.json.readTree(forked).get("id").asString();
+		assertThat(forkPath).isNotEqualTo(path);
+		assertThat(send(forkPath, null, 200)).contains("\"status\":\"idle\"");
+		List<tools.jackson.databind.JsonNode> forkEvents = eventsUntil(forkPath,
+				event -> "done".equals(event.get("type").asString()));
+		assertThat(forkEvents).hasSameSizeAs(sourceEvents);
+		assertThat(forkEvents).extracting(event -> event.get("type").asString()).containsExactly("queued", "user",
+				"reasoning", "plan", "tool", "delta", "usage", "compaction", "task", "question", "answered", "delta",
+				"final", "done");
+		String forkTurnId = forkEvents.get(0).get("turnId").asString();
+		assertThat(forkTurnId).isNotEqualTo(firstTurnId);
+		for (int i = 0; i < forkEvents.size(); i++) {
+			var forkEvent = forkEvents.get(i);
+			var sourceEvent = sourceEvents.get(i);
+			assertThat(forkEvent.get("id").asLong()).isEqualTo(i + 1);
+			assertThat(forkEvent.get("type").asString()).isEqualTo(sourceEvent.get("type").asString());
+			assertThat(forkEvent.get("turnId").asString()).isEqualTo(forkTurnId);
+			assertThat(sourceEvent.get("turnId").asString()).isEqualTo(firstTurnId);
+			assertThat(forkEvent.get("data")).isEqualTo(sourceEvent.get("data"));
+		}
+		var userData = forkEvents.get(1).get("data");
+		assertThat(userData.get("attachments").size()).isEqualTo(1);
+		assertThat(userData.get("attachments").get(0).get("name").asString()).isEqualTo("note.txt");
+		assertThat(userData.get("attachments").get(0).get("mimeType").asString()).isEqualTo("text/plain");
+		assertThat(userData.get("attachments").get(0).get("data").asString()).isEqualTo("aGVsbG8=");
+		assertThat(forkEvents).noneMatch(event -> event.toString().contains("later"));
+		String forkExport = send(forkPath + "/export", null, 200);
+		assertThat(forkExport).contains("rich answer yes", "note.txt", "aGVsbG8=").doesNotContain("later");
+		assertThat(this.json.readTree(forkExport).get("turns").size()).isEqualTo(1);
+		assertThat(send(path + "/export", null, 200)).contains("later");
+	}
+
+	@Test
+	void forkRemapsParentTurnReferences() {
+		Map<String, Object> remapped = SessionController.remapData(
+				Map.of("text", "steer", "parentId", "old-turn"), Map.of("old-turn", "new-turn"));
+		assertThat(remapped).containsEntry("parentId", "new-turn").containsEntry("text", "steer");
+		Map<String, Object> unchanged = SessionController.remapData(Map.of("parentId", "other-turn"),
+				Map.of("old-turn", "new-turn"));
+		assertThat(unchanged).containsEntry("parentId", "other-turn");
 	}
 
 	@Test

@@ -200,7 +200,7 @@ AgentService agentService(MyDeps deps) {
 
 每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 
-取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件；导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符。
+取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支会复制所选成功轮次及其完整事件流（包括推理、文本增量、工具调用、计划/任务、用量、压缩、交互、最终回答与 done 状态），重新映射会话 ID、轮次 ID、事件序号及事件内的 `parentId` 引用，并保留用户消息附件；原会话保持不变，分叉后的会话处于空闲状态。导入导出只包含成功轮次的问答文本与原始附件，不包含执行事件；附件以 Base64 存放在导出 JSON 中，导入时会重新校验数量、大小、文件名和 MIME 类型，旧版不含 `attachments` 字段的导出仍可导入。导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符；附件仍受每条消息最多 4 个、共 5 MiB 的限制，大附件会增大导出体积并可能受宿主请求体上限约束。
 
 ### 存储和身份
 
@@ -260,7 +260,7 @@ spring-agent-kit:
 - 宿主注册 `WebSearchProvider` Bean 后可选择 `web_search`。使用 `web_fetch` 前须在 `spring-agent-kit.web.allowed-origins` 中配置受信任的 HTTPS 来源，例如 `[https://docs.example.org]`。只允许精确匹配的来源，不跟随重定向，最多读取 256 KiB UTF-8 文本。两个工具都需要在 `tools` 中显式选择。
 - 工具可从 Spring AI `ToolContext` 中取得 `userId`、`sessionId`、`agentId` 和 `attachments`。后台执行时不要依赖 HTTP 请求线程上的登录上下文。
 - 上传使用 `{name, mimeType, data}`，其中 `data` 为 Base64。每条消息最多 4 个附件，共 5 MiB，支持 UTF-8 文本、Markdown、CSV、JSON 及 PNG、JPEG、WebP。图片需要生效模型配置 `vision: true`，否则返回 400。附件仅用于普通排队消息。
-- 宿主注册 `io.github.springagentkit.ui.DocumentParser` Bean 后可上传 PDF。由宿主实现 `parsePdf`，限制解析时间、内存和页数，提取的文本进入当前轮上下文。
+- 宿主注册 `io.github.springagentkit.ui.DocumentParser` Bean 后可上传 PDF。由宿主实现 `parsePdf`，限制解析时间、内存和页数，提取的文本进入当前轮上下文。Demo 已内置基于 Apache PDFBox 3 的示例实现 `PdfDocumentParser`：最多 50 页、最多提取约 60000 字符（超出时截断并附提示）、10 秒解析时限、32 MiB 主内存上限，无可提取文本时返回提示文本；因此 Demo 直接支持 PDF 上传。宿主自定义实现仍需根据自身部署限制解析时间、内存和页数。
 
 自定义 `AgentService` 会走兼容路径，只接收当前轮文本。需要历史、附件和交互事件时，实现 `AgentEngine`。内置运行时按最近 100 个成功轮次的问答文本构造上下文，超出字符预算时截取早期消息片段。附件和工具协议不会逐字重放到后续轮次。模型供应商决定实际缓存命中情况。子 Agent 支持一层委派，共用主轮次预算。
 

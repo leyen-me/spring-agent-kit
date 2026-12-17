@@ -1290,7 +1290,48 @@
   messages.addEventListener('pointerdown', event => {
     if (event.target === messages) userScrollIntent = true;
   });
-  function newTurn(id, text) {
+  const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+  function userMessage(text, attachments = []) {
+    const bubble = create('div', null, 'user');
+    const items = Array.isArray(attachments) ? attachments : [];
+    const valid = [];
+    for (const item of items) {
+      if (valid.length >= 4) break;
+      if (!item || typeof item !== 'object') continue;
+      const name = typeof item.name === 'string' ? item.name : '';
+      const mimeType = typeof item.mimeType === 'string' ? item.mimeType.toLowerCase() : '';
+      const data = typeof item.data === 'string' ? item.data : '';
+      if (IMAGE_MIMES.has(mimeType)) {
+        if (!name || !/^[A-Za-z0-9+/=]+$/.test(data)) continue;
+        valid.push({type:'image', name, mimeType, data});
+      } else if (name) {
+        valid.push({type:'file', name});
+      }
+    }
+    if (valid.length) {
+      const box = create('div', null, 'user-attachments');
+      for (const item of valid) {
+        if (item.type === 'image') {
+          const image = create('img', null, 'user-attachment-image');
+          image.alt = item.name;
+          image.loading = 'lazy';
+          image.setAttribute('src', 'data:' + item.mimeType + ';base64,' + item.data);
+          box.append(image);
+        } else {
+          const chip = create('div', null, 'user-attachment');
+          chip.title = item.name;
+          chip.append(icon('attach'), create('span', item.name, 'user-attachment-name'));
+          box.append(chip);
+        }
+      }
+      bubble.append(box);
+    }
+    const message = typeof text === 'string' ? text : '';
+    if (message) bubble.append(create('div', message, 'user-text'));
+    if (!bubble.childNodes.length) bubble.append(create('div', '', 'user-text'));
+    return bubble;
+  }
+  function newTurn(id, text, attachments = []) {
     messages.querySelectorAll('.retry').forEach(item => item.hidden = true);
     const article = create('article');
     const details = create('details', null, 'process');
@@ -1302,7 +1343,7 @@
     const turn = {article,details,summary,steps,prose,actions,text:'',tools:new Map(),manual:false,current:null};
     summary.onclick = () => { turn.manual = true; };
     details.append(summary, steps);
-    article.append(create('div', text, 'user'), details, prose, actions);
+    article.append(userMessage(text, attachments), details, prose, actions);
     messages.append(article);
     turns.set(id, turn);
     return turn;
@@ -1459,8 +1500,8 @@
       el('queued').textContent = queued.size ? t('queued') + ' (' + queued.size + ')' : '';
     }
     if (type === 'user') {
-      newTurn(turnId, data.text);
-      if (data.model && currentAgent()?.models.includes(data.model)) {
+      newTurn(turnId, data?.text ?? '', data?.attachments);
+      if (data?.model && currentAgent()?.models.includes(data.model)) {
         el('models').value = data.model;
         syncSelect(el('models'));
         reasoning = clampReasoning(reasoning, currentMetadata().reasoningLevels);

@@ -91,6 +91,14 @@ final class SessionRuntime implements AutoCloseable {
 		return turnId;
 	}
 
+	private static Map<String, Object> userEvent(SessionInput input) {
+		Map<String, Object> data = new HashMap<>();
+		data.put("text", input.message());
+		data.put("model", input.model());
+		data.put("attachments", input.attachments());
+		return data;
+	}
+
 	private AgentAttachment extract(AgentAttachment file) {
 		if (!"application/pdf".equals(file.mimeType())) {
 			return file;
@@ -116,7 +124,7 @@ final class SessionRuntime implements AutoCloseable {
 			Turn turn = pending.get(0);
 			db.update("UPDATE sak_turns SET state='running' WHERE id=?", turn.id());
 			db.status(id, "running");
-			db.emit(turn, "user", Map.of("text", turn.input().message(), "model", turn.input().model()));
+			db.emit(turn, "user", userEvent(turn.input()));
 			return new Execution(owner, session, turn);
 		});
 		if (execution != null) {

@@ -85,7 +85,14 @@ textarea { display:block; width:100%; font-size:16px; resize:none; padding:5px 8
 #interaction button { display:inline-flex; margin:6px 6px 0 0; background:var(--tint); color:var(--accent) }
 #sak-messages { flex:1; overflow:auto; padding:12px 0 20px; scroll-padding:16px }
 article { word-break:normal; overflow-wrap:anywhere; font-size:16px; line-height:1.75; padding:8px 0 15px }
-.user { background:var(--side); white-space:pre-wrap; margin:0 0 22px auto; width:fit-content; max-width:85%; padding:10px 17px; border-radius:20px 20px 5px }
+.user { background:var(--side); white-space:normal; margin:0 0 22px auto; width:fit-content; max-width:85%; padding:10px 17px; border-radius:20px 20px 5px }
+.user-text { white-space:pre-wrap; overflow-wrap:anywhere }
+.user-attachments { display:flex; flex-direction:column; gap:8px; max-width:100%; min-width:0 }
+.user-attachments+.user-text { margin-top:8px }
+.user-attachment-image { display:block; width:auto; max-width:min(260px,100%); height:auto; border:1px solid var(--line); border-radius:12px; background:var(--bg) }
+.user-attachment { display:flex; align-items:center; gap:6px; max-width:min(260px,100%); min-width:0; padding:7px 10px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font-size:13px }
+.user-attachment svg { width:16px; height:16px; color:var(--muted) }
+.user-attachment-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .process { font-size:14px; margin-bottom:10px; white-space:normal }
 .process>div { border-left:2px solid var(--line); padding-left:14px; margin:9px 6px }
 .timeline { display:flex; flex-direction:column; gap:7px; }
@@ -197,6 +204,8 @@ main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600;
   main .sak-select { max-width:29vw }
   #usage { font-size:11px }
   #composer,article { width:calc(100% - 24px) }
+  .user { max-width:92% }
+  .user-attachment-image,.user-attachment { max-width:100% }
   #sak-form footer { gap:4px; flex-wrap:wrap }
   .empty #composer { padding-bottom:3vh }
   #suggestions button { padding:6px 10px }

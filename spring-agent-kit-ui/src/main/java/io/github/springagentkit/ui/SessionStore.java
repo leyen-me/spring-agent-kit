@@ -36,6 +36,8 @@ final class SessionStore implements AutoCloseable {
 
 	record Turn(String id, String sessionId, String state, SessionInput input, String result) {}
 
+	record TurnRow(String id, String clientId, long seq, String state, String payload, String prompt, String result) {}
+
 	private static final Logger log = LoggerFactory.getLogger(SessionStore.class);
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -62,7 +64,7 @@ final class SessionStore implements AutoCloseable {
 				migrateSessions(db);
 				for (Turn t : db.query("SELECT * FROM sak_turns WHERE state IN ('queued','running') ORDER BY session_id,seq", Db::turn)) {
 					if ("queued".equals(t.state())) {
-						db.emit(t, "user", Map.of("text", t.input().message()));
+						db.emit(t, "user", Map.of("text", t.input().message(), "attachments", t.input().attachments()));
 					}
 					db.finish(t, "error", "Server restarted. Retry the request.");
 				}
@@ -270,6 +272,38 @@ final class SessionStore implements AutoCloseable {
 		List<Event> events(String id, long after) throws SQLException {
 			return query("SELECT payload FROM sak_events WHERE session_id=? AND seq>? ORDER BY seq LIMIT 128",
 					rs -> JSON.readValue(rs.getString(1), Event.class), id, after);
+		}
+
+		List<Event> allEvents(String sessionId) throws SQLException {
+			return query("SELECT payload FROM sak_events WHERE session_id=? ORDER BY seq",
+					rs -> JSON.readValue(rs.getString(1), Event.class), sessionId);
+		}
+
+		void insertEvent(String sessionId, long seq, Event event) throws SQLException {
+			update("INSERT INTO sak_events(session_id,seq,payload) VALUES(?,?,?)", sessionId, seq,
+					JSON.writeValueAsString(event));
+		}
+
+		List<TurnRow> doneTurns(String sessionId, long endSeq) throws SQLException {
+			return query("""
+					SELECT id,client_id,seq,state,payload,prompt,result FROM sak_turns
+					WHERE session_id=? AND seq<=? AND state='done' ORDER BY seq LIMIT 1001
+					""", rs -> new TurnRow(rs.getString("id"), rs.getString("client_id"), rs.getLong("seq"),
+							rs.getString("state"), rs.getString("payload"), rs.getString("prompt"),
+							rs.getString("result")), sessionId, endSeq);
+		}
+
+		void copyTurn(TurnRow source, String id, String sessionId) throws SQLException {
+			update("""
+					INSERT INTO sak_turns(id,session_id,client_id,seq,state,payload,prompt,result)
+					VALUES(?,?,?,?,?,?,?,?)
+					""", id, sessionId, source.clientId(), source.seq(), source.state(), source.payload(),
+					source.prompt(), source.result());
+		}
+
+		void syncEvents(String id, long eventNo) throws SQLException {
+			update("UPDATE sak_sessions SET event_no=?, updated_at=? WHERE id=?", eventNo,
+					System.currentTimeMillis(), id);
 		}
 
 		Turn insert(Session session, SessionInput input) throws SQLException {
