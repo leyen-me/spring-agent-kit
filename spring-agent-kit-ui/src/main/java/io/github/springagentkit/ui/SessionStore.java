@@ -250,6 +250,11 @@ final class SessionStore implements AutoCloseable {
 			}
 		}
 
+		String status(String id) throws SQLException {
+			return query("SELECT status FROM sak_sessions WHERE id=?", rs -> rs.getString(1), id).stream().findFirst()
+					.orElse(null);
+		}
+
 		void status(String id, String status) throws SQLException {
 			update("UPDATE sak_sessions SET status=?, updated_at=? WHERE id=?", status, System.currentTimeMillis(), id);
 		}

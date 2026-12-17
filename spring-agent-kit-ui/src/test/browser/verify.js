@@ -1,5 +1,17 @@
 (async () => {
   const tick = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+  const frame = () => new Promise(resolve => {
+    let done = false;
+    let timer;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve();
+    };
+    requestAnimationFrame(finish);
+    timer = setTimeout(finish, 80);
+  });
   const until = async (check, message) => {
     for (let i = 0; i < 50; i++) {
       if (check()) return;
@@ -88,31 +100,38 @@
   assert(byId('usage').textContent === '12.3K / 256K (5%)', 'Context usage display incorrect');
   assert(!byId('usage').classList.contains('warn'), 'Usage should not warn below 80%');
 
-  connection.emit(7, 'delta', {text:'Checking '});
-  connection.emit(8, 'tool', {id:'tool', name:'report', status:'running'});
+  connection.emit(7, 'delta', {text:'Check'});
+  connection.emit(8, 'delta', {text:'ing '});
+  connection.emit(9, 'tool', {id:'tool', name:'report', status:'running'});
   const toolRow = turn.querySelector('.tool-row');
   assert(toolRow && toolRow.dataset.status === 'running', 'Running tool row missing');
   assert(toolRow.textContent.startsWith('report · '), 'Tool row text missing');
   assert(toolRow.querySelector('.spin'), 'Running tool should show spinner');
-  connection.emit(9, 'tool', {id:'tool', name:'report', status:'succeeded'});
+  connection.emit(10, 'tool', {id:'tool', name:'report', status:'succeeded'});
   assert(toolRow.dataset.status === 'succeeded' && toolRow.querySelector('.status-succeeded'), 'Succeeded tool status missing');
-  connection.emit(10, 'delta', {text:'**Final** <img src=x>'});
-  connection.emit(10, 'delta', {text:'duplicate'});
-  await tick();
+  connection.emit(11, 'delta', {text:'**Final** '});
+  connection.emit(12, 'delta', {text:'<img src=x>'});
+  connection.emit(12, 'delta', {text:'duplicate'});
+  const pendingBlocks = turn.querySelectorAll('.content-block');
+  assert(pendingBlocks.length === 2 && [...pendingBlocks].every(block => !block.textContent),
+    'Delta rendering should be deferred to an animation frame');
+  await frame();
   const timeline = turn.querySelector('.timeline');
   const visibleBlocks = [...timeline.children].filter(node =>
     node.classList.contains('content-block') || node.classList.contains('tool-row'));
   assert(visibleBlocks.length === 3, 'Expected chronological process blocks');
-  assert(visibleBlocks[0].textContent.includes('Checking'), 'Pre-tool text should stay before tool');
+  assert(visibleBlocks[0].textContent === 'Checking ', 'Rapid deltas should render complete pre-tool text');
   assert(visibleBlocks[1].classList.contains('tool-row'), 'Tool should follow pre-tool text');
   assert(visibleBlocks[2].querySelector('strong')?.textContent === 'Final', 'Post-tool text should follow tool');
+  assert(visibleBlocks[2].textContent.includes('<img src=x>') && !visibleBlocks[2].textContent.includes('duplicate'),
+    'Post-tool rapid deltas should render safely without duplicates');
 
-  connection.emit(11, 'usage', {input:200000, output:5000});
+  connection.emit(13, 'usage', {input:200000, output:5000});
   assert(byId('usage').textContent === '205K / 256K (80%)', 'Context usage should use latest occupancy');
   assert(byId('usage').classList.contains('warn'), 'Usage should warn at 80%');
   assert(byId('usage').title.includes('210000 / 7300 / 50 / 10'), 'Usage tooltip should include cumulative breakdown');
 
-  connection.emit(12, 'done', {});
+  connection.emit(14, 'done', {});
   assert(!turn.open && !turn.hidden, 'Completed steps should collapse');
   assert(send.dataset.action === 'send' && send.type === 'submit' && send.disabled && !send.classList.contains('stop'),
     'Completed idle turn should restore disabled send button');
@@ -136,15 +155,22 @@
   actionButtons[0].blur();
   assert(document.querySelector('main').scrollWidth <= innerWidth, 'Horizontal overflow');
 
-  connection.emit(13, 'user', {text:'Next'});
-  connection.emit(14, 'reasoning', {text:'Thinking through it'});
-  connection.emit(15, 'plan', {text:'Execution plan'});
+  connection.emit(15, 'user', {text:'Next'});
+  connection.emit(16, 'reasoning', {text:'Thinking '});
+  connection.emit(17, 'reasoning', {text:'through '});
+  connection.emit(18, 'reasoning', {text:'it'});
   const next = document.querySelector('article:last-child details');
+  assert(next.querySelector('.reasoning-text')?.textContent === '',
+    'Reasoning rendering should be deferred to an animation frame');
+  await frame();
   assert(next.querySelector('.reasoning-block')?.textContent.includes('Thinking through it'), 'Reasoning block missing');
+  assert(next.querySelector('.reasoning-text')?.textContent === 'Thinking through it',
+    'Rapid reasoning events should render concatenated text without duplicates');
+  connection.emit(19, 'plan', {text:'Execution plan'});
   next.querySelector('summary').click();
   assert(!next.open, 'Manual collapse should be preserved');
   next.querySelector('summary').click();
-  connection.emit(16, 'done', {text:'Ready'});
+  connection.emit(20, 'done', {text:'Ready'});
   assert(next.open, 'Manual expansion must override automatic collapse');
   assert(document.querySelector('article:last-child .prose').textContent === 'Ready', 'Final text missing');
 

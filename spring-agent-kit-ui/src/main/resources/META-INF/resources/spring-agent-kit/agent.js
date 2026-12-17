@@ -841,6 +841,7 @@
   function select(item, preserve = false) {
     stream?.close();
     stream = null;
+    cancelBottom();
     session = normalizeSession(item);
     turns.clear();
     queued.clear();
@@ -913,6 +914,27 @@
   }
 
   const bottom = () => messages.scrollTop = messages.scrollHeight;
+  let bottomFrame = 0;
+  let bottomTimer = 0;
+  function cancelBottom() {
+    if (bottomFrame) {
+      cancelAnimationFrame(bottomFrame);
+      bottomFrame = 0;
+    }
+    if (bottomTimer) {
+      clearTimeout(bottomTimer);
+      bottomTimer = 0;
+    }
+  }
+  function scheduleBottom() {
+    if (bottomFrame || bottomTimer) return;
+    const run = () => {
+      cancelBottom();
+      if (el('bottom').hidden) bottom();
+    };
+    bottomFrame = requestAnimationFrame(run);
+    bottomTimer = setTimeout(run, 40);
+  }
   el('bottom').onclick = bottom;
   messages.onscroll = () => {
     el('bottom').hidden = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 72;
@@ -937,9 +959,43 @@
   function contentBlock(turn) {
     const block = create('div', null, 'content-block');
     block._text = '';
+    block._frame = 0;
+    block._timer = 0;
     turn.steps.append(block);
     turn.current = {type:'content', node:block};
     return block;
+  }
+  function cancelFrame(node) {
+    if (!node) return;
+    if (node._frame) {
+      cancelAnimationFrame(node._frame);
+      node._frame = 0;
+    }
+    if (node._timer) {
+      clearTimeout(node._timer);
+      node._timer = 0;
+    }
+  }
+  function scheduleNodeFrame(node, render) {
+    if (node._frame || node._timer) return;
+    let active = true;
+    const run = () => {
+      if (!active) return;
+      active = false;
+      cancelFrame(node);
+      if (!node.isConnected) return;
+      render();
+    };
+    node._frame = requestAnimationFrame(run);
+    node._timer = setTimeout(run, 40);
+  }
+  function scheduleContent(block) {
+    scheduleNodeFrame(block, () => markdown(block, block._text || ''));
+  }
+  function scheduleReasoning(block) {
+    scheduleNodeFrame(block, () => {
+      if (block._body?.isConnected) block._body.textContent = block._text || '';
+    });
   }
   function reasoningBlock(turn) {
     const block = create('div', null, 'reasoning-block');
@@ -948,10 +1004,21 @@
     const body = create('span', null, 'reasoning-text');
     block.append(header, body);
     block._text = '';
+    block._frame = 0;
+    block._timer = 0;
     block._body = body;
     turn.steps.append(block);
     turn.current = {type:'reasoning', node:block};
     return block;
+  }
+  function flushBlock(block) {
+    cancelFrame(block);
+    if (!block.isConnected) return;
+    if (block.classList.contains('content-block')) markdown(block, block._text || '');
+    else if (block._body) block._body.textContent = block._text || '';
+  }
+  function flushTurn(turn) {
+    for (const block of turn.steps.querySelectorAll('.content-block, .reasoning-block')) flushBlock(block);
   }
   function trimFinal(turn, finalText) {
     if (!finalText) return;
@@ -965,7 +1032,10 @@
     const combined = tail.map(node => node._text || '').join('');
     if (!combined) return;
     if (finalText.endsWith(combined)) {
-      tail.forEach(node => node.remove());
+      tail.forEach(node => {
+        cancelFrame(node);
+        node.remove();
+      });
     } else if (combined.endsWith(finalText)) {
       let remove = finalText.length;
       for (let i = tail.length - 1; i >= 0 && remove > 0; i--) {
@@ -973,8 +1043,10 @@
         const text = node._text || '';
         if (remove >= text.length) {
           remove -= text.length;
+          cancelFrame(node);
           node.remove();
         } else {
+          cancelFrame(node);
           node._text = text.slice(0, text.length - remove);
           remove = 0;
           markdown(node, node._text);
@@ -1044,6 +1116,7 @@
     const turn = turns.get(type === 'steered' ? data.parentId : turnId);
     if (!turn) return;
     const {details,summary,steps,prose,actions} = turn;
+    if (['final','done','error','cancelled'].includes(type)) flushTurn(turn);
     if (BREAK_EVENTS.has(type)) turn.current = null;
     switch (type) {
       case 'delta': {
@@ -1052,8 +1125,8 @@
         let block = turn.current?.type === 'content' ? turn.current.node : null;
         if (!block) block = contentBlock(turn);
         block._text += text;
-        markdown(block, block._text);
-        if (follow) bottom();
+        scheduleContent(block);
+        if (follow) scheduleBottom();
         return;
       }
       case 'reasoning': {
@@ -1062,8 +1135,8 @@
         let block = turn.current?.type === 'reasoning' ? turn.current.node : null;
         if (!block) block = reasoningBlock(turn);
         block._text += text;
-        block._body.textContent = block._text;
-        if (follow) bottom();
+        scheduleReasoning(block);
+        if (follow) scheduleBottom();
         return;
       }
       case 'final': {
@@ -1140,7 +1213,7 @@
         break;
       }
     }
-    if (follow) bottom();
+    if (follow) scheduleBottom();
     if (['user','done','error','cancelled','question','permission','answered'].includes(type)) {
       controls();
       clearTimeout(refresh);
