@@ -22,9 +22,13 @@
   assert(!byId('reasoning').previousElementSibling.hidden, 'Reasoning custom trigger should be visible');
   assert(!byId('upload').accept.includes('.png'), 'Non-vision model must not accept images');
   assert(byId('upload').accept.includes('.txt'), 'Text attachments should remain accepted');
+  assert(!byId('pause') && !byId('cancel'), 'Separate pause and cancel buttons should be removed');
+  assert(byId('sak-send').disabled && byId('sak-send').dataset.action === 'send', 'Idle empty send should be disabled');
 
   field.value = '你好';
   field.dispatchEvent(new Event('input'));
+  assert(!byId('sak-send').disabled && byId('sak-send').dataset.action === 'send'
+    && byId('sak-send').type === 'submit', 'Idle text input should enable send');
   enter(true);
   assert(count('/sessions') === 0, 'IME submitted a message');
   enter(false);
@@ -53,6 +57,23 @@
   const article = document.querySelector('article:last-child');
   const turn = article.querySelector('details');
   assert(turn.open, 'Streaming turn should expand');
+  const send = byId('sak-send');
+  assert(send.dataset.action === 'stop' && send.type === 'button' && !send.disabled, 'Running empty composer should show stop');
+  assert(send.classList.contains('stop') && send.querySelector('svg') && send.title, 'Stop state should be styled and accessible');
+  const messagesBeforeCancel = count('/messages');
+  send.click();
+  await tick();
+  assert(count('/cancel') === 1, 'Primary stop button should cancel session');
+  assert(count('/messages') === messagesBeforeCancel, 'Stop must not submit a message');
+  field.value = '排队中';
+  field.dispatchEvent(new Event('input'));
+  assert(send.dataset.action === 'send' && send.type === 'submit' && !send.disabled,
+    'Typing while running should restore send mode');
+  assert(!byId('mode').hidden, 'Mode selector should remain visible while running');
+  field.value = '';
+  field.dispatchEvent(new Event('input'));
+  assert(send.dataset.action === 'stop' && send.type === 'button' && !send.disabled,
+    'Clearing input while running should restore stop mode');
   connection.emit(2, 'question', {question:'Period?', options:['Month'], interactionId:'q'});
   byId('interaction').querySelector('button').click();
   await tick();
@@ -93,6 +114,8 @@
 
   connection.emit(12, 'done', {});
   assert(!turn.open && !turn.hidden, 'Completed steps should collapse');
+  assert(send.dataset.action === 'send' && send.type === 'submit' && send.disabled && !send.classList.contains('stop'),
+    'Completed idle turn should restore disabled send button');
   const prose = article.querySelector('.prose');
   assert(prose.querySelector('strong')?.textContent === 'Final', 'Missing Markdown');
   assert(!prose.querySelector('img') && !prose.textContent.includes('duplicate'), 'Unsafe or duplicated content');

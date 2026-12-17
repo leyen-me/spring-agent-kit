@@ -131,9 +131,9 @@ class SessionRecoveryTest {
 	}
 
 	@Test
-	void pauseBlocksNextDeltaUntilResume() throws Exception {
-		CountDownLatch release = new CountDownLatch(1);
+	void cancelInterruptsRunningTurnAndMarksItCancelled() throws Exception {
 		CountDownLatch started = new CountDownLatch(1);
+		var interrupted = new java.util.concurrent.atomic.AtomicBoolean();
 		var engine = new AgentEngine() {
 			@Override
 			public List<AgentInfo> agents() {
@@ -144,9 +144,10 @@ class SessionRecoveryTest {
 			public void run(AgentRun request, AgentChannel channel) {
 				started.countDown();
 				try {
-					release.await(5, TimeUnit.SECONDS);
+					new CountDownLatch(1).await(5, TimeUnit.SECONDS);
 				}
 				catch (InterruptedException ex) {
+					interrupted.set(true);
 					Thread.currentThread().interrupt();
 				}
 				channel.emit("delta", Map.of("text", "hello"));
@@ -157,13 +158,24 @@ class SessionRecoveryTest {
 			String id = store.transaction(db -> db.create("u", "demo", "test")).id();
 			runtime.submit("u", id, new SessionInput("first", null, null, null, null));
 			assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-			runtime.control("u", id, "pause", null, null);
-			release.countDown();
-			runtime.control("u", id, "resume", null, null);
+			runtime.control("u", id, "cancel", null, null);
 			await().until(() -> store.transaction(db -> db.owned("u", id)).status().equals("idle"));
+			assertThat(interrupted).isTrue();
 			var events = store.transaction(db -> db.events(id, 0));
-			assertThat(events).extracting(SessionStore.Event::type)
-					.containsExactly("queued", "user", "paused", "resumed", "delta", "done");
+			assertThat(events).extracting(SessionStore.Event::type).containsExactly("queued", "user", "cancelled");
+		}
+	}
+
+	@Test
+	void historicalPausedStatusRemainsReadable() throws Exception {
+		try (var store = new SessionStore(new AgentStorageProperties("jdbc:sqlite::memory:", null, null))) {
+			String id = store.transaction(db -> db.create("u", "demo", "test")).id();
+			store.transaction(db -> {
+				db.update("UPDATE sak_sessions SET status='paused' WHERE id=?", id);
+				return null;
+			});
+			SessionStore.Session session = store.transaction(db -> db.owned("u", id));
+			assertThat(session.status()).isEqualTo("paused");
 		}
 	}
 

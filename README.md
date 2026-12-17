@@ -181,7 +181,7 @@ AgentService agentService(MyDeps deps) {
 | POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`attachments` |
 | GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
 | POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
-| POST | `/sessions/{id}/cancel`、`/pause`、`/resume`、`/retry` | 在指定会话执行操作 |
+| POST | `/sessions/{id}/cancel`、`/retry` | 在指定会话执行操作 |
 | POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
 | GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
 
@@ -191,7 +191,7 @@ AgentService agentService(MyDeps deps) {
 
 每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 
-暂停在执行检查点生效，已发出的业务操作仍可能完成。取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件；导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符。
+取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件；导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符。
 
 ### 存储和身份
 

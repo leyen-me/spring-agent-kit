@@ -141,21 +141,6 @@ final class SessionRuntime implements AutoCloseable {
 		}
 		switch (action) {
 			case "cancel" -> run.cancel();
-			case "pause" -> {
-				if (run.pause != null || run.interaction != null) {
-					throw conflict();
-				}
-				run.transition("paused", "paused", Map.of());
-				run.pause = new CompletableFuture<>();
-			}
-			case "resume" -> {
-				if (run.pause == null) {
-					throw conflict();
-				}
-				run.transition("running", "resumed", Map.of());
-				run.pause.complete("");
-				run.pause = null;
-			}
 			case "answers" -> {
 				if (run.interaction == null || !run.interaction.equals(interaction)) {
 					throw conflict();
@@ -198,7 +183,6 @@ final class SessionRuntime implements AutoCloseable {
 		private Thread worker;
 		private String interaction;
 		private CompletableFuture<String> response;
-		private CompletableFuture<String> pause;
 
 		Execution(String owner, Session session, Turn turn) {
 			this.owner = owner;
@@ -255,15 +239,10 @@ final class SessionRuntime implements AutoCloseable {
 		}
 
 		private void checkpoint() {
-			CompletableFuture<String> barrier;
 			synchronized (SessionRuntime.this) {
 				if (cancelled) {
 					throw new CancellationException();
 				}
-				barrier = pause;
-			}
-			if (barrier != null) {
-				barrier.orTimeout(15, TimeUnit.MINUTES).join();
 			}
 		}
 
@@ -293,19 +272,16 @@ final class SessionRuntime implements AutoCloseable {
 
 		@Override
 		public String ask(String type, Map<String, Object> data) {
-			for (;;) {
-				checkpoint();
-				synchronized (SessionRuntime.this) {
-					if (pause != null || cancelled) {
-						continue;
-					}
-					interaction = UUID.randomUUID().toString();
-					response = new CompletableFuture<>();
-					var payload = new HashMap<>(data);
-					payload.put("interactionId", interaction);
-					transition("waiting_user", type, payload);
-					break;
+			checkpoint();
+			synchronized (SessionRuntime.this) {
+				if (cancelled) {
+					throw new CancellationException();
 				}
+				interaction = UUID.randomUUID().toString();
+				response = new CompletableFuture<>();
+				var payload = new HashMap<>(data);
+				payload.put("interactionId", interaction);
+				transition("waiting_user", type, payload);
 			}
 			return response.orTimeout(15, TimeUnit.MINUTES).join();
 		}
@@ -333,9 +309,6 @@ final class SessionRuntime implements AutoCloseable {
 			cancelled = true;
 			if (worker != null) {
 				worker.interrupt();
-			}
-			if (pause != null) {
-				pause.cancel(false);
 			}
 			if (response != null) {
 				response.cancel(false);

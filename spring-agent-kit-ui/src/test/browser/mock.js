@@ -50,6 +50,7 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
   }
   if (url.endsWith('/messages')) return Response.json({turnId:'turn'});
   if (url.endsWith('/answers')) return Response.json({accepted:true});
+  if (url.endsWith('/cancel')) return Response.json({accepted:true});
   if (url.endsWith('/fork')) return Response.json({...sessionState, id:'00000000-0000-0000-0000-000000000002'});
   throw new Error('Unexpected endpoint ' + url);
 };

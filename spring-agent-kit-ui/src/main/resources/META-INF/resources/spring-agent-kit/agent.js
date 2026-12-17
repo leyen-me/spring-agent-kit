@@ -26,7 +26,7 @@
   input.onkeydown = event => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
       event.preventDefault();
-      el('sak-form').requestSubmit();
+      if (input.value.trim()) el('sak-form').requestSubmit();
     }
   };
 
@@ -177,8 +177,8 @@
     input:['有什么想聊的？','Message your assistant'], attach:['添加附件','Attach files'], model:['模型','Model'],
     reasoning:['推理等级','Reasoning'], r_none:['不思考','Off'], r_minimal:['极低','Minimal'],
     r_low:['低','Low'], r_medium:['中','Medium'], r_high:['高','High'], r_xhigh:['极高','Extra high'],
-    mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'], pause:['暂停','Pause'],
-    resume:['继续','Resume'], cancel:['停止','Stop'], send:['发送','Send'], close:['关闭','Close'],
+    mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'],
+    cancel:['停止','Stop'], send:['发送','Send'], close:['关闭','Close'],
     theme:['外观','Appearance'], auto:['跟随系统','System'], light:['浅色','Light'], dark:['深色','Dark'],
     language:['语言','Language'], expand:['回答结束后保持步骤展开','Keep steps open after replies'],
     confirm:['批准操作前再次确认','Double-check approvals'], pin:['置顶','Pin'], unpin:['取消置顶','Unpin'],
@@ -207,7 +207,7 @@
     upload:'M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5', more:'M5 12h1m6 0h1m6 0h1',
     down:'M12 4v16m-7-7 7 7 7-7', up:'M12 20V4m-7 7 7-7 7 7', close:'M6 6l12 12M6 18 18 6',
     attach:'M8 12l7-7a4 4 0 1 1 6 6L12 20a6 6 0 0 1-8-9l9-9M8 12q-3 4 1 4l8-8',
-    stop:'M6 6h12v12H6z', pause:'M8 5v14M16 5v14', resume:'M7 4v16l12-8z',
+    stop:'M6 6h12v12H6z',
     chevron:'M6 9l6 6 6-6', check:'M5 12l5 5L20 7',
     copy:'M9 9h11v11H9zM5 15H4V4h11v1', fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
     ban:'M4.9 4.9l14.2 14.2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
@@ -812,20 +812,28 @@
     updateUsage();
   };
 
+  function updateSend() {
+    const send = el('sak-send');
+    const running = ['running','waiting_user'].includes(status);
+    const hasText = !!input.value.trim();
+    const stopping = running && !hasText;
+    send.type = stopping ? 'button' : 'submit';
+    send.dataset.action = stopping ? 'stop' : 'send';
+    send.classList.toggle('stop', stopping);
+    send.disabled = busy || (stopping ? false : (!hasText || !agents.length));
+    const key = stopping ? 'cancel' : 'send';
+    send.replaceChildren(icon(stopping ? 'stop' : 'up'));
+    send.title = t(key);
+    send.setAttribute('aria-label', t(key));
+  }
   function controls() {
-    const paused = status === 'paused';
-    const running = ['running','waiting_user','paused'].includes(status);
-    el('pause').hidden = !paused && status !== 'running';
-    const action = paused ? 'resume' : 'pause';
-    label(el('pause'), action);
-    el('pause').replaceChildren(icon(action));
-    el('cancel').hidden = !running;
+    const running = ['running','waiting_user'].includes(status);
     el('mode').hidden = !running;
     if (!running || files.length) el('mode').value = 'queue';
     el('mode').disabled = files.length > 0;
     el('agents').disabled = busy || !!session;
-    el('sak-send').disabled = busy || !input.value.trim() || !agents.length;
-    for (const id of ['cancel','pause','attach','models','reasoning','new','quick','manage','title','import']) el(id).disabled = busy;
+    updateSend();
+    for (const id of ['attach','models','reasoning','new','quick','manage','title','import']) el(id).disabled = busy;
     for (const id of ['agents','models','reasoning','mode']) syncSelect(el(id));
     input.readOnly = busy;
     el('interaction').inert = busy;
@@ -897,7 +905,7 @@
       if (source !== stream) return;
       if (source.readyState === EventSource.CLOSED) {
         el('status').replaceChildren(button(t('disconnect'), () => select(session, true)));
-      } else if (['running','waiting_user','paused'].includes(status)) notice(t('reconnect'));
+      } else if (['running','waiting_user'].includes(status)) notice(t('reconnect'));
     };
     source.onopen = () => {
       if (source === stream && el('status').textContent === t('reconnect')) notice();
@@ -1007,7 +1015,7 @@
   }
   let refresh;
   const BREAK_EVENTS = new Set(['tool','task','plan','steered','compaction','permission','question',
-    'paused','resumed','answered','final','done','error','cancelled']);
+    'answered','final','done','error','cancelled']);
   function receive({type, data, turnId}) {
     const follow = el('bottom').hidden;
     if (type === 'queued') queued.set(turnId, data.text);
@@ -1100,11 +1108,7 @@
         steps.append(create('div', data.question || data.name));
         interaction(type, data);
         break;
-      case 'paused':
-        status = 'paused';
-        summary.textContent = t(status);
-        break;
-      case 'answered': case 'resumed':
+      case 'answered':
         el('interaction').hidden = true;
         status = 'running';
         summary.textContent = t(status) + '…';
@@ -1137,7 +1141,7 @@
       }
     }
     if (follow) bottom();
-    if (['user','done','error','cancelled','paused','resumed','question','permission','answered'].includes(type)) {
+    if (['user','done','error','cancelled','question','permission','answered'].includes(type)) {
       controls();
       clearTimeout(refresh);
       refresh = setTimeout(list, 250);
@@ -1180,8 +1184,12 @@
     if (file.size > 32 * 1024 * 1024) throw new Error(t('failed'));
     select(await request('/sessions/import', JSON.parse(await file.text())));
   });
-  el('pause').onclick = () => perform(() => request(sessionPath() + (status === 'paused' ? '/resume' : '/pause'), {}));
-  el('cancel').onclick = () => perform(() => request(sessionPath() + '/cancel', {}));
+  el('sak-send').onclick = event => {
+    if (el('sak-send').dataset.action === 'stop') {
+      event.preventDefault();
+      if (session) perform(() => request(sessionPath() + '/cancel', {}));
+    }
+  };
 
   function attachment(file) {
     return new Promise((resolve, reject) => {
@@ -1262,7 +1270,7 @@
   input.oninput = () => {
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
-    el('sak-send').disabled = busy || !input.value.trim() || !agents.length;
+    updateSend();
   };
   async function initialize() {
     notice(t('loading'));

@@ -153,7 +153,7 @@ final class SessionController {
 		return Map.of("turnId", runtime.submit(owner(request), id.toString(), input));
 	}
 
-	@PostMapping(value = "/sessions/{id}/{action:pause|resume|retry|cancel}", consumes = MediaType.APPLICATION_JSON_VALUE)
+	@PostMapping(value = "/sessions/{id}/{action:retry|cancel}", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Map<String, Boolean> control(HttpServletRequest request, @PathVariable UUID id, @PathVariable String action) {
 		runtime.control(owner(request), id.toString(), action, null, null);
 		return Map.of("accepted", true);
