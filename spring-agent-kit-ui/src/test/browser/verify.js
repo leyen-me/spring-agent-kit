@@ -45,6 +45,85 @@
         'Fork should update the session route');
       await tick();
       let eventId = 1;
+      const markdownSample = [
+        '**bold** ~~strike~~ <u>under</u> H<sub>2</sub>O x<sup>2</sup> `code`',
+        '<https://www.example.com> [示例](https://example.com "示例站点") [单引号](https://example.org \'单引号标题\')',
+        '![替代文本](https://via.placeholder.com/150 "占位图")',
+        '',
+        '---',
+        '',
+        '> 引用第一行 **加粗**',
+        '> 引用第二行 [链接](https://example.com)',
+        '>',
+        '> 第二段引用',
+        '> > 嵌套引用',
+        '',
+        '<details>',
+        '<summary>折叠标题</summary>',
+        '里面的 **Markdown** 内容',
+        '</details>',
+        '',
+        '<details><summary>单行标题</summary>单行 **内容**</details>',
+        '',
+        'XSS <script>alert(1)<\/script> <img src=x onerror=alert(1)> <a href="javascript:alert(1)">bad</a> <u onclick="alert(1)">badu</u>',
+        '![bad](javascript:alert(1)) [bad2](javascript:alert(2)) <javascript:alert(3)>',
+        '',
+        '<details><summary>未闭合',
+        '后面仍有内容'
+      ].join('\n');
+      connection.emit(eventId++, 'user', {text:'Markdown test'});
+      connection.emit(eventId++, 'delta', {text:markdownSample});
+      await frame();
+      const streaming = document.querySelector('article:last-child .content-block');
+      assert(streaming && streaming.querySelector('del') && streaming.querySelector('u')
+        && streaming.querySelector('sub') && streaming.querySelector('sup') && streaming.querySelector('details')
+        && streaming.querySelector('hr') && streaming.querySelector('img') && streaming.querySelector('blockquote'),
+        'Streaming markdown should render extended elements');
+      connection.emit(eventId++, 'done', {});
+      await frame();
+      const prose = document.querySelector('article:last-child .prose');
+      assert(prose.querySelector('del')?.textContent === 'strike', 'Strikethrough missing');
+      assert(prose.querySelector('u')?.textContent === 'under', 'Underline missing');
+      assert(prose.querySelector('sub')?.textContent === '2' && prose.querySelector('sup')?.textContent === '2',
+        'Subscript/superscript missing');
+      const autoLink = [...prose.querySelectorAll('a')].find(link => link.textContent === 'https://www.example.com');
+      assert(autoLink && autoLink.getAttribute('href') === 'https://www.example.com'
+        && autoLink.target === '_blank' && autoLink.rel.includes('noopener'), 'Autolink missing');
+      const titledLink = [...prose.querySelectorAll('a')].find(link => link.textContent === '示例');
+      assert(titledLink && titledLink.getAttribute('href') === 'https://example.com'
+        && titledLink.title === '示例站点', 'Titled link missing');
+      const singleTitleLink = [...prose.querySelectorAll('a')].find(link => link.textContent === '单引号');
+      assert(singleTitleLink && singleTitleLink.getAttribute('href') === 'https://example.org'
+        && singleTitleLink.title === '单引号标题', 'Single-quoted title link missing');
+      const image = prose.querySelector('img');
+      assert(image && image.getAttribute('src') === 'https://via.placeholder.com/150'
+        && image.alt === '替代文本' && image.title === '占位图' && image.loading === 'lazy', 'Markdown image missing');
+      const details = prose.querySelectorAll('details');
+      assert(details.length === 2, 'Expected two valid details blocks');
+      assert(details[0].querySelector('summary')?.textContent === '折叠标题'
+        && details[0].querySelector('strong')?.textContent === 'Markdown'
+        && details[0].textContent.includes('里面的'), 'Multiline details missing');
+      assert(details[1].querySelector('summary')?.textContent === '单行标题'
+        && details[1].querySelector('strong')?.textContent === '内容', 'Single-line details missing');
+      assert(prose.querySelectorAll('hr').length === 1 && !prose.querySelector('table hr'), 'Horizontal rule missing');
+      assert(prose.textContent.includes('后面仍有内容'), 'Malformed details swallowed following content');
+      const outerQuote = [...prose.children].find(node => node.tagName === 'BLOCKQUOTE');
+      assert(outerQuote && outerQuote.textContent.includes('引用第一行')
+        && outerQuote.textContent.includes('引用第二行'), 'Blockquote lines should be grouped');
+      assert(outerQuote.querySelectorAll(':scope > p').length === 2, 'Blockquote paragraphs not grouped correctly');
+      assert(outerQuote.querySelector('strong')?.textContent === '加粗', 'Blockquote inline markdown missing');
+      assert(outerQuote.querySelector('a')?.getAttribute('href') === 'https://example.com',
+        'Blockquote link missing');
+      assert(outerQuote.querySelector('blockquote')?.textContent.includes('嵌套引用'), 'Nested blockquote missing');
+      assert(!prose.querySelector('script'), 'Raw script element must not be created');
+      assert(!prose.querySelector('img[onerror]') && !prose.querySelector('u[onclick]')
+        && prose.querySelectorAll('u').length === 1, 'Raw HTML tags and attributes must not survive');
+      assert(prose.querySelectorAll('img').length === 1, 'Only markdown image syntax should create images');
+      assert(![...prose.querySelectorAll('a')].some(link =>
+        !/^https?:\/\//i.test(link.getAttribute('href') || '')), 'Unsafe link scheme rendered');
+      assert(prose.textContent.includes('<script>alert(1)<\/script>')
+        && prose.textContent.includes('<img src=x onerror=alert(1)>'), 'Raw HTML should remain literal text');
+      assert(document.querySelector('main').scrollWidth <= innerWidth, 'Markdown should not overflow horizontally');
       for (let i = 0; i < 3; i++) {
         connection.emit(eventId++, 'user', {text:'Turn ' + i});
         connection.emit(eventId++, 'reasoning', {text:'Reasoning detail '.repeat(30)});

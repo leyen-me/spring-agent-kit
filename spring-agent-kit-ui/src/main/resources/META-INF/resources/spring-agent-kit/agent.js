@@ -101,46 +101,284 @@
   }
 
   // All untrusted text is inserted as text nodes, including incomplete streamed Markdown.
-  function inline(node, line) {
-    const tokens = /(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|\*[^*\n]+\*|\[[^\]\n]+\]\(https?:\/\/[^)\s]+\))/g;
-    let start = 0;
-    for (const match of line.matchAll(tokens)) {
-      const part = match[0];
-      node.append(line.slice(start, match.index));
-      if (part.startsWith('[')) {
-        const end = part.indexOf('](');
-        const link = create('a', part.slice(1, end));
-        link.href = part.slice(end + 2, -1);
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        node.append(link);
-      } else if (part.startsWith('**')) node.append(create('strong', part.slice(2, -2)));
-      else node.append(create(part.startsWith('*') ? 'em' : 'code', part.slice(1, -1)));
-      start = match.index + part.length;
-    }
-    node.append(line.slice(start));
+  function safeHttpUrl(value) {
+    const url = String(value ?? '').trim();
+    return /^https?:\/\/[^\s<>"']+$/i.test(url) ? url : '';
   }
 
-  function markdown(node, text) {
-    const fragment = document.createDocumentFragment();
-    const lines = text.split(/\r?\n/);
-    let block;
+  function findClosingParen(text, start) {
+    let depth = 1;
+    let quote = '';
+    for (let i = start; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\n') return -1;
+      if (quote) {
+        if (ch === '\\' && i + 1 < text.length) { i++; continue; }
+        if (ch === quote) quote = '';
+        continue;
+      }
+      if ((ch === '"' || ch === "'") && i > start && /\s/.test(text[i - 1])) {
+        quote = ch;
+        continue;
+      }
+      if (ch === '(') depth++;
+      else if (ch === ')') {
+        depth--;
+        if (depth === 0) return i;
+      }
+    }
+    return -1;
+  }
+
+  function parseDestination(inner) {
+    const match = /^(\S+)(?:\s+(?:"([^"]*)"|'([^']*)'))?$/.exec(String(inner).trim());
+    if (!match) return null;
+    let raw = match[1];
+    if (raw.startsWith('<') && raw.endsWith('>')) raw = raw.slice(1, -1);
+    const url = safeHttpUrl(raw);
+    if (!url) return null;
+    const title = match[2] !== undefined ? match[2] : match[3];
+    return {url, title};
+  }
+
+  function parseLinkAt(text, index, image) {
+    const labelStart = index + (image ? 2 : 1);
+    const closeBracket = text.indexOf(']', labelStart);
+    if (closeBracket < 0) return null;
+    const newline = text.indexOf('\n', index);
+    if (newline >= 0 && newline < closeBracket) return null;
+    if (text[closeBracket + 1] !== '(') return null;
+    const closeParen = findClosingParen(text, closeBracket + 2);
+    if (closeParen < 0) return null;
+    const destination = parseDestination(text.slice(closeBracket + 2, closeParen));
+    if (!destination) return null;
+    return {
+      label:text.slice(labelStart, closeBracket),
+      url:destination.url,
+      title:destination.title,
+      end:closeParen + 1
+    };
+  }
+
+  function findInlineClose(text, tag, from) {
+    const pattern = new RegExp('<(\\/?)' + tag + '>', 'ig');
+    pattern.lastIndex = from;
+    let depth = 1;
+    let match;
+    while ((match = pattern.exec(text))) {
+      if (match[1] === '/') {
+        depth--;
+        if (depth === 0) return {start:match.index, end:match.index + match[0].length};
+      } else depth++;
+    }
+    return null;
+  }
+
+  function renderInline(node, text, depth = 0, options = {}) {
+    const source = String(text ?? '');
+    if (depth > 12) {
+      node.append(source);
+      return;
+    }
+    let index = 0;
+    let buffer = '';
+    const flush = () => {
+      if (buffer) {
+        node.append(buffer);
+        buffer = '';
+      }
+    };
+    while (index < source.length) {
+      const ch = source[index];
+      if (ch === '\\' && index + 1 < source.length) {
+        buffer += source[index + 1];
+        index += 2;
+        continue;
+      }
+      if (ch === '`') {
+        const end = source.indexOf('`', index + 1);
+        if (end > index + 1 && !source.slice(index + 1, end).includes('\n')) {
+          flush();
+          node.append(create('code', source.slice(index + 1, end)));
+          index = end + 1;
+          continue;
+        }
+      }
+      if (ch === '!' && source[index + 1] === '[') {
+        const image = parseLinkAt(source, index, true);
+        if (image) {
+          flush();
+          const element = create('img');
+          element.alt = image.label;
+          if (image.title !== undefined) element.title = image.title;
+          element.setAttribute('src', image.url);
+          element.setAttribute('loading', 'lazy');
+          node.append(element);
+          index = image.end;
+          continue;
+        }
+      }
+      if (ch === '[' && options.links !== false) {
+        const link = parseLinkAt(source, index, false);
+        if (link) {
+          flush();
+          const element = create('a');
+          element.setAttribute('href', link.url);
+          if (link.title !== undefined) element.title = link.title;
+          element.target = '_blank';
+          element.rel = 'noopener noreferrer';
+          renderInline(element, link.label, depth + 1, {...options, links:false});
+          node.append(element);
+          index = link.end;
+          continue;
+        }
+      }
+      if (ch === '*' && source[index + 1] === '*') {
+        const end = source.indexOf('**', index + 2);
+        if (end > index + 2) {
+          flush();
+          const element = create('strong');
+          renderInline(element, source.slice(index + 2, end), depth + 1, options);
+          node.append(element);
+          index = end + 2;
+          continue;
+        }
+      }
+      if (ch === '*') {
+        const end = source.indexOf('*', index + 1);
+        if (end > index + 1 && source[end + 1] !== '*') {
+          flush();
+          const element = create('em');
+          renderInline(element, source.slice(index + 1, end), depth + 1, options);
+          node.append(element);
+          index = end + 1;
+          continue;
+        }
+      }
+      if (ch === '~' && source[index + 1] === '~') {
+        const end = source.indexOf('~~', index + 2);
+        if (end > index + 2) {
+          flush();
+          const element = create('del');
+          renderInline(element, source.slice(index + 2, end), depth + 1, options);
+          node.append(element);
+          index = end + 2;
+          continue;
+        }
+      }
+      if (ch === '<') {
+        const auto = /^<(https?:\/\/[^\s<>]+)>/i.exec(source.slice(index));
+        if (auto) {
+          const url = safeHttpUrl(auto[1]);
+          if (url) {
+            flush();
+            const element = create('a', auto[1]);
+            element.setAttribute('href', url);
+            element.target = '_blank';
+            element.rel = 'noopener noreferrer';
+            node.append(element);
+            index += auto[0].length;
+            continue;
+          }
+        }
+        const br = /^<br\s*\/?>/i.exec(source.slice(index));
+        if (br) {
+          flush();
+          node.append(create('br'));
+          index += br[0].length;
+          continue;
+        }
+        const open = /^<(u|sub|sup)>/i.exec(source.slice(index));
+        if (open && options.tags !== false) {
+          const tag = open[1].toLowerCase();
+          const close = findInlineClose(source, tag, index + open[0].length);
+          if (close) {
+            flush();
+            const element = create(tag);
+            renderInline(element, source.slice(index + open[0].length, close.start), depth + 1, options);
+            node.append(element);
+            index = close.end;
+            continue;
+          }
+        }
+      }
+      buffer += ch;
+      index++;
+    }
+    flush();
+  }
+
+  function inline(node, line) {
+    renderInline(node, line);
+  }
+
+  function parseDetails(lines, start, parent, depth) {
+    const firstLine = lines[start];
+    if (!/^[ \t]*<details>/i.test(firstLine)) return 0;
+    const openMatch = /<details>/i.exec(firstLine);
+    if (!openMatch) return 0;
+    const remainder = lines.slice(start).join('\n').slice(openMatch.index + openMatch[0].length);
+    const tagPattern = /<(\/?)details>/ig;
+    let nesting = 1;
+    let closeIndex = -1;
+    let closeLength = 0;
+    let match;
+    while ((match = tagPattern.exec(remainder))) {
+      if (match[1] === '/') {
+        nesting--;
+        if (nesting === 0) {
+          closeIndex = match.index;
+          closeLength = match[0].length;
+          break;
+        }
+      } else nesting++;
+    }
+    if (closeIndex < 0) return 0;
+    const afterClose = remainder.slice(closeIndex + closeLength);
+    const lineEnd = afterClose.indexOf('\n');
+    const trailing = lineEnd >= 0 ? afterClose.slice(0, lineEnd) : afterClose;
+    if (trailing.trim()) return 0;
+    const inner = remainder.slice(0, closeIndex);
+    const consumed = remainder.slice(0, closeIndex + closeLength);
+    const consumedLines = (consumed.match(/\n/g) || []).length + 1;
+    const details = create('details');
+    const summaryMatch = /^\s*<summary>([\s\S]*?)<\/summary>/i.exec(inner);
+    let body = inner;
+    if (summaryMatch) {
+      const summary = create('summary');
+      renderInline(summary, summaryMatch[1].trim());
+      details.append(summary);
+      body = inner.slice(summaryMatch[0].length);
+    }
+    if (body.trim()) renderBlocks(details, body, depth + 1);
+    parent.append(details);
+    return start + consumedLines;
+  }
+
+  function renderBlocks(parent, text, depth = 0) {
+    if (depth > 12) {
+      parent.append(create('p', String(text ?? '')));
+      return;
+    }
+    const lines = String(text ?? '').split(/\r?\n/);
+    let block = null;
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
-      const heading = line.match(/^(#{1,6})\s+(.+)/);
-      const bullet = line.match(/^\s*([-*+]|\d+\.)\s+(.+)/);
       if (/^\x60{3}/.test(line)) {
         const start = ++i;
         while (i < lines.length && !/^\x60{3}/.test(lines[i])) i++;
         const code = lines.slice(start, i).join('\n');
         const wrapper = create('div', null, 'code-block');
         wrapper.append(create('pre', code), copyButton(code));
-        fragment.append(wrapper);
-      } else if (line.includes('|') && /^\|?\s*:?-+:?\s*\|[-: |]+$/.test(lines[i+1])) {
+        parent.append(wrapper);
+        block = null;
+        continue;
+      }
+      if (line.includes('|') && /^\|?\s*:?-+:?\s*\|[-: |]+$/.test(lines[i + 1] || '')) {
         const wrapper = create('div', null, 'table');
         const table = create('table');
         wrapper.append(table);
-        fragment.append(wrapper);
+        parent.append(wrapper);
         const row = (value, type) => {
           const tr = create('tr');
           for (const cell of value.trim().replace(/^\||\|$/g, '').split('|')) {
@@ -152,16 +390,50 @@
         };
         row(line, 'th');
         i++;
-        while (lines[i+1]?.includes('|')) row(lines[++i], 'td');
-      } else if (heading || line.startsWith('> ')) {
-        const title = create(heading ? 'h' + Math.min(heading[1].length + 1, 6) : 'blockquote');
-        inline(title, heading ? heading[2] : line.slice(2));
-        fragment.append(title);
-      } else if (line.trim()) {
+        while (lines[i + 1]?.includes('|')) row(lines[++i], 'td');
+        block = null;
+        continue;
+      }
+      if (/^[ \t]*(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})$/.test(line)) {
+        parent.append(create('hr'));
+        block = null;
+        continue;
+      }
+      if (/^[ \t]*<details>/i.test(line)) {
+        const next = parseDetails(lines, i, parent, depth);
+        if (next) {
+          i = next - 1;
+          block = null;
+          continue;
+        }
+      }
+      if (/^[ \t]*>/.test(line)) {
+        const quoteLines = [];
+        while (i < lines.length && /^[ \t]*>/.test(lines[i])) {
+          quoteLines.push(lines[i].replace(/^[ \t]*>[ \t]?/, ''));
+          i++;
+        }
+        i--;
+        const quote = create('blockquote');
+        renderBlocks(quote, quoteLines.join('\n'), depth + 1);
+        parent.append(quote);
+        block = null;
+        continue;
+      }
+      const heading = line.match(/^(#{1,6})\s+(.+)/);
+      if (heading) {
+        const title = create('h' + Math.min(heading[1].length + 1, 6));
+        inline(title, heading[2]);
+        parent.append(title);
+        block = null;
+        continue;
+      }
+      const bullet = line.match(/^\s*([-*+]|\d+\.)\s+(.+)/);
+      if (line.trim()) {
         const tag = bullet ? (bullet[1].endsWith('.') ? 'ol' : 'ul') : 'p';
         if (!block || block.localName !== tag) {
           block = create(tag);
-          fragment.append(block);
+          parent.append(block);
         }
         if (bullet) {
           const item = create('li');
@@ -175,6 +447,11 @@
       }
       block = null;
     }
+  }
+
+  function markdown(node, text) {
+    const fragment = document.createDocumentFragment();
+    renderBlocks(fragment, text);
     node.replaceChildren(fragment);
   }
 
