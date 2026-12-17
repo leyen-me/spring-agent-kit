@@ -11,14 +11,15 @@
         <relativePath/>
     </parent>
 
-    <groupId>io.github.springagentkit</groupId>
+    <groupId>io.github.leyen-me</groupId>
     <artifactId>spring-agent-kit</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <packaging>pom</packaging>
 
     <name>Spring Agent Kit</name>
     <description>Bring an out-of-the-box, hackable AI Agent experience to any Spring Boot application.</description>
-    <url>https://github.com/spring-agent-kit/spring-agent-kit</url>
+    <url>https://github.com/leyen-me/spring-agent-kit</url>
+    <inceptionYear>2026</inceptionYear>
 
     <licenses>
         <license>
@@ -26,6 +27,28 @@
             <url>https://www.apache.org/licenses/LICENSE-2.0</url>
         </license>
     </licenses>
+
+    <developers>
+        <developer>
+            <id>leyen-me</id>
+            <name>leyen-me</name>
+            <url>https://github.com/leyen-me</url>
+            <!-- Replace with your preferred public email if desired; Maven Central requires developer info. -->
+            <email>leyen-me@users.noreply.github.com</email>
+        </developer>
+    </developers>
+
+    <scm>
+        <connection>scm:git:git://github.com/leyen-me/spring-agent-kit.git</connection>
+        <developerConnection>scm:git:ssh://git@github.com/leyen-me/spring-agent-kit.git</developerConnection>
+        <url>https://github.com/leyen-me/spring-agent-kit</url>
+        <tag>HEAD</tag>
+    </scm>
+
+    <issueManagement>
+        <system>GitHub Issues</system>
+        <url>https://github.com/leyen-me/spring-agent-kit/issues</url>
+    </issueManagement>
 
     <modules>
         <module>spring-agent-kit-core</module>
@@ -54,31 +77,97 @@
             </dependency>
 
             <dependency>
-                <groupId>io.github.springagentkit</groupId>
+                <groupId>io.github.leyen-me</groupId>
                 <artifactId>spring-agent-kit-core</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.github.springagentkit</groupId>
+                <groupId>io.github.leyen-me</groupId>
                 <artifactId>spring-agent-kit-autoconfigure</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.github.springagentkit</groupId>
+                <groupId>io.github.leyen-me</groupId>
                 <artifactId>spring-agent-kit-ui</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.github.springagentkit</groupId>
+                <groupId>io.github.leyen-me</groupId>
                 <artifactId>spring-agent-kit-starter</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>io.github.springagentkit</groupId>
+                <groupId>io.github.leyen-me</groupId>
                 <artifactId>spring-agent-kit-starter-openai</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
+
+    <profiles>
+        <profile>
+            <id>release</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-source-plugin</artifactId>
+                        <version>3.3.1</version>
+                        <executions>
+                            <execution>
+                                <id>attach-sources</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar-no-fork</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-javadoc-plugin</artifactId>
+                        <version>3.11.2</version>
+                        <configuration>
+                            <doclint>none</doclint>
+                            <failOnError>false</failOnError>
+                        </configuration>
+                        <executions>
+                            <execution>
+                                <id>attach-javadocs</id>
+                                <phase>package</phase>
+                                <goals>
+                                    <goal>jar</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-gpg-plugin</artifactId>
+                        <version>3.2.7</version>
+                        <executions>
+                            <execution>
+                                <id>sign-artifacts</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>sign</goal>
+                                </goals>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.sonatype.central</groupId>
+                        <artifactId>central-publishing-maven-plugin</artifactId>
+                        <version>0.8.0</version>
+                        <extensions>true</extensions>
+                        <configuration>
+                            <publishingServerId>central</publishingServerId>
+                            <autoPublish>true</autoPublish>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 
 </project>

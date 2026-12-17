@@ -1,41 +1,43 @@
 # Spring Agent Kit
 
-> 给任意 Spring Boot 应用加上开箱即用的 AI Agent —— 后端运行时 + 内置对话 UI，**一个 starter 依赖，全部跑在你自己的应用里**。
+English | [简体中文](README.zh-CN.md)
 
-Spring Agent Kit 不是又一个模型调用封装，而是一套面向 Spring 开发者的 Agent 套件：加个依赖、写几行配置，就能在已有的 Spring Boot 项目里跑起一个能用的 Agent，并且自带对话页面（跟随应用的端口、上下文路径和登录态，不需要另起服务，也不需要单独写前端）。
+> Add an out-of-the-box AI Agent to any Spring Boot application — backend runtime + built-in chat UI, **one starter dependency, everything runs inside your own app**.
 
-当前为 `0.1.0-SNAPSHOT`。首次使用请先在仓库根目录运行 `mvn install` 安装到本地 Maven 仓库。首版面向单实例 Spring MVC 应用。[设计和验收标准](SPEC.md)
+Spring Agent Kit is not just another model-calling wrapper; it is an Agent toolkit for Spring developers. Add a dependency, write a few lines of configuration, and you get a working Agent inside your existing Spring Boot application, complete with a chat page that follows your app's port, context path and login state — no separate service and no frontend build required.
 
-## 特性
+Current version: `0.1.0`. Published artifacts are available from Maven Central; when working from a source checkout, run `mvn install` from the repository root first to install the modules into your local Maven repository. The first release targets single-instance Spring MVC applications. [Design and acceptance criteria](SPEC.md)
 
-- **一个依赖**：只需引入 `spring-agent-kit-starter-openai`，自动装配 Agent 运行时与 UI
-- **基于 Spring AI 2.1**：任何 Spring AI 支持的模型（OpenAI 兼容接口、DeepSeek、OpenRouter、通义千问兼容模式、Ollama、vLLM…）直接可用
-- **内置对话 UI**：Thymeleaf 模板 + 原生 JS，全部打在 jar 里，**无需 Node、无需前端构建**；SSE 流式输出
-- **一切可覆盖**：提供自己的 `AgentService` Bean 即可接管 Agent 行为；同名模板/静态资源放进自己的项目即可替换页面
+## Features
 
-## 技术基线
+- **One dependency**: add `spring-agent-kit-starter-openai` and get the Agent runtime and UI auto-configured
+- **Built on Spring AI 2.1**: works directly with any model supported by Spring AI (OpenAI-compatible APIs, DeepSeek, OpenRouter, Qwen compatible mode, Ollama, vLLM, and more)
+- **Built-in chat UI**: Thymeleaf templates + vanilla JS bundled in the jar, **no Node and no frontend build**; SSE streaming output
+- **Everything overridable**: provide your own `AgentService` bean to take over Agent behavior; put same-named template/static resources in your project to replace the page
 
-| 组件 | 版本 |
+## Technology Baseline
+
+| Component | Version |
 | --- | --- |
 | Java | 17+ |
 | Spring Boot | 4.2.x |
 | Spring AI | 2.1.x |
 
-## 快速开始
+## Quick Start
 
-### 1. 添加依赖
+### 1. Add the Dependency
 
 ```xml
 <dependency>
-    <groupId>io.github.springagentkit</groupId>
+    <groupId>io.github.leyen-me</groupId>
     <artifactId>spring-agent-kit-starter-openai</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
 </dependency>
 ```
 
-若应用已配置 Spring AI 模型，请将上面的依赖换成 `spring-agent-kit-starter`，沿用宿主模型配置。
+If your application already configures a Spring AI model, replace the dependency above with `spring-agent-kit-starter` and keep using the host's model configuration.
 
-### 2. 配置模型
+### 2. Configure the Model
 
 ```yaml
 spring:
@@ -48,144 +50,144 @@ spring:
           model: ${OPENAI_MODEL:gpt-4o-mini}
 
 spring-agent-kit:
-  system-prompt: 你是一个乐于助人的 AI 助手，请用简洁清晰的中文回答问题。
+  system-prompt: You are a helpful AI assistant. Answer clearly and concisely.
   ui:
-    title: 我的 Agent
+    title: My Agent
 ```
 
-`base-url` 指向任意 OpenAI 兼容服务即可，例如 DeepSeek、OpenRouter、本地 Ollama 等（具体路径以各家文档为准）。
+`base-url` can point to any OpenAI-compatible service, such as DeepSeek, OpenRouter, or local Ollama (check each provider's documentation for exact paths).
 
-模型能力元数据通过 `spring-agent-kit.models.<模型名>` 配置，模型连接仍由宿主的 Spring AI 配置（如上面的 `spring.ai.openai.*`）提供。模型名需与 Agent 的 `models` 或宿主默认模型名完全一致，未配置的模型使用默认值（仅 `none`、上下文 256000、输出 32000、不支持视觉）。
+Model capability metadata is configured under `spring-agent-kit.models.<model-name>`; the model connection itself is still provided by the host's Spring AI configuration (such as `spring.ai.openai.*` above). Model names must exactly match an Agent's `models` entry or the host's default model name. Unconfigured models use defaults: only `none` reasoning level, context 256000, output 32000, no vision support.
 
 ```yaml
 spring-agent-kit:
   models:
     gpt-4o-mini:
-      # 必须包含 none（不启用推理），可选项：none、minimal、low、medium、high、xhigh
+      # Must include none (disable reasoning); allowed: none, minimal, low, medium, high, xhigh
       reasoning-levels: [none, low, medium, high]
       context-length: 128000
       output-length: 16000
       vision: true
 ```
 
-`reasoning-levels` 不能为空、不能重复且值必须为上述小写规范名；`context-length` 取值 1024–10000000；`output-length` 取值 1–`context-length`。非法配置会在启动时快速失败。
+`reasoning-levels` must be non-empty, must not contain duplicates, and every value must be one of the lowercase canonical names above; `context-length` accepts 1024–10000000; `output-length` accepts 1–`context-length`. Invalid configuration fails fast at startup.
 
-对于 DeepSeek 模型（模型名包含 `deepseek`，或配置的 `base-url` 主机包含 `deepseek.com`），Kit 会显式控制思考模式：选择 `none` 时通过 `extra_body` 发送 `thinking: {"type": "disabled"}` 并清空 `reasoning_effort`；选择其他等级时发送 `thinking: {"type": "enabled"}` 和对应的 `reasoning_effort`（`minimal/low` 映射为 `low`，`medium/high/xhigh` 映射为 `high`），同时保留宿主已配置的其他 `extraBody` 字段。DeepSeek 默认开启思考模式，因此显式发送禁用参数可避免选择 `none` 时仍产生推理内容。其他模型保持原有的 `reasoningEffort` 行为。
+For DeepSeek models (model name contains `deepseek`, or the configured `base-url` host contains `deepseek.com`), the Kit explicitly controls thinking mode: selecting `none` sends `thinking: {"type": "disabled"}` via `extra_body` and clears `reasoning_effort`; other levels send `thinking: {"type": "enabled"}` with the corresponding `reasoning_effort` (`minimal/low` map to `low`, `medium/high/xhigh` map to `high`), while preserving any other `extraBody` fields configured by the host. DeepSeek enables thinking mode by default, so explicitly sending the disable flag avoids reasoning output when `none` is selected. Other models keep the existing `reasoningEffort` behavior.
 
-### 3. 启动并访问
+### 3. Start and Open the UI
 
-正常启动你的 Spring Boot 应用，打开：
-
-```
-http://localhost:{你的应用端口}/agent
-```
-
-指定会话的页面路径为：
+Start your Spring Boot application normally and open:
 
 ```
-http://localhost:{你的应用端口}/agent/c/{sessionId}
+http://localhost:{your-app-port}/agent
 ```
 
-两个地址都由同一个内置页面提供。应用配置了上下文路径或自定义 `spring-agent-kit.ui.path` 时，请在这些地址前加上对应前缀。旧版 `#<sessionId>` 哈希会话链接会在页面加载时由前端迁移到 `/agent/c/{sessionId}`。
+The page for a specific session is:
 
-## 模块结构
+```
+http://localhost:{your-app-port}/agent/c/{sessionId}
+```
+
+Both addresses are served by the same built-in page. If your app uses a context path or a custom `spring-agent-kit.ui.path`, add the corresponding prefix to these addresses (for example, the Demo configures `/assistant`, so open `http://localhost:{port}/assistant`). Old `#<sessionId>` hash links are migrated client-side to `/agent/c/{sessionId}` when the page loads.
+
+## Module Structure
 
 ```
 spring-agent-kit
-├── spring-agent-kit-core            Agent 运行时抽象（AgentService）与默认 Spring AI 实现
-├── spring-agent-kit-autoconfigure   Spring Boot 自动配置、配置属性
-├── spring-agent-kit-ui              Thymeleaf 模板 + 静态资源 + UI 控制器（打成一个 jar）
-├── spring-agent-kit-starter         通用 starter，复用宿主的模型提供商
-├── spring-agent-kit-starter-openai  含 OpenAI 兼容模型支持的 starter
-└── samples/spring-agent-kit-demo    最小可运行示例
+├── spring-agent-kit-core            Agent runtime abstraction (AgentService) and default Spring AI implementation
+├── spring-agent-kit-autoconfigure   Spring Boot auto-configuration and configuration properties
+├── spring-agent-kit-ui              Thymeleaf templates + static resources + UI controllers (packaged as one jar)
+├── spring-agent-kit-starter         Generic starter reusing the host model provider
+├── spring-agent-kit-starter-openai  Starter with OpenAI-compatible model support
+└── samples/spring-agent-kit-demo    Minimal runnable demo
 ```
 
-## 配置项
+## Configuration
 
-| 属性 | 默认值 | 说明 |
+| Property | Default | Description |
 | --- | --- | --- |
-| `spring-agent-kit.enabled` | `true` | 是否启用整套套件 |
-| `spring-agent-kit.system-prompt` | `You are a helpful AI assistant...` | 默认 Agent 的系统提示词 |
-| `spring-agent-kit.ui.enabled` | `true` | 是否启用内置 UI 及其接口 |
-| `spring-agent-kit.ui.path` | `/agent` | UI 访问路径（以 `/` 开头，不要以 `/` 结尾） |
-| `spring-agent-kit.ui.title` | `Spring Agent Kit` | 页面标题与标签页标题 |
-| `spring-agent-kit.ui.accent-color` | 未配置（内置绿色） | 页面主色，3 位或 6 位十六进制颜色（如 `#2563eb`、`#dc2626`）；自动派生浅色/深色主题，非法值在启动时失败 |
-| `spring-agent-kit.models.<name>.reasoning-levels` | `[none]` | 模型可选的推理强度，须包含 `none`，允许 `none/minimal/low/medium/high/xhigh` |
-| `spring-agent-kit.models.<name>.context-length` | `256000` | 模型上下文长度（1024–10000000） |
-| `spring-agent-kit.models.<name>.output-length` | `32000` | 单轮输出 Token 上限（1–`context-length`），运行时作为 `maxTokens` 传给模型 |
-| `spring-agent-kit.models.<name>.vision` | `false` | 模型是否支持图片输入；关闭时拒绝 `image/*` 附件 |
+| `spring-agent-kit.enabled` | `true` | Enable or disable the whole kit |
+| `spring-agent-kit.system-prompt` | `You are a helpful AI assistant...` | System prompt for the default Agent |
+| `spring-agent-kit.ui.enabled` | `true` | Enable or disable the built-in UI and its endpoints |
+| `spring-agent-kit.ui.path` | `/agent` | UI base path (must start with `/` and not end with `/`) |
+| `spring-agent-kit.ui.title` | `Spring Agent Kit` | Page title and browser tab title |
+| `spring-agent-kit.ui.accent-color` | Unset (built-in green) | UI accent color, 3- or 6-digit hex (e.g. `#2563eb`, `#dc2626`); derives light/dark themes automatically; invalid values fail at startup |
+| `spring-agent-kit.models.<name>.reasoning-levels` | `[none]` | Selectable reasoning levels for the model; must include `none`; allowed: `none/minimal/low/medium/high/xhigh` |
+| `spring-agent-kit.models.<name>.context-length` | `256000` | Model context length (1024–10000000) |
+| `spring-agent-kit.models.<name>.output-length` | `32000` | Per-turn output token limit (1–`context-length`), passed to the model as `maxTokens` |
+| `spring-agent-kit.models.<name>.vision` | `false` | Whether the model supports image input; when off, rejects `image/*` attachments |
 
-主题主色示例（未配置时沿用内置绿色，配置后自动生成浅色背景、深色模式高对比强调色，并让默认品牌图标跟随主色）：
+Theme accent example (unset uses the built-in green; when configured, it generates a light background tint, a high-contrast dark-mode accent, and updates the default brand icon to match):
 
 ```yaml
 spring-agent-kit:
   ui:
-    accent-color: "#2563eb" # 蓝色；红色可用 "#dc2626"
+    accent-color: "#2563eb" # blue; use "#dc2626" for red
 ```
 
-Demo 通过环境变量 `UI_ACCENT_COLOR` 设置主色，未设置时保持内置绿色主题不变。
+The Demo reads its accent from the `UI_ACCENT_COLOR` environment variable; when unset, the built-in green theme stays unchanged.
 
-## 本地运行 Demo
+## Run the Demo Locally
 
 ```bash
-# 1. 运行测试并打包
+# 1. Run tests and build
 mvn verify
 
-# 2. 启动 Demo（换成你自己的模型配置）
+# 2. Start the Demo (replace with your own model configuration)
 OPENAI_API_KEY=sk-xxx \
 OPENAI_BASE_URL=https://api.openai.com \
 OPENAI_MODEL=gpt-4o-mini \
 ./agentctl.sh start
 ```
 
-打开 <http://localhost:8080/agent>。如果不配置真实 API Key 页面也能打开，发送消息时会在对话里看到错误提示。
+Open <http://localhost:8080/assistant> (the Demo's `application.yml` sets `spring-agent-kit.ui.path: /assistant`; the default when not customized is `/agent`). The page opens even without a real API key; sending a message then shows an error in the chat.
 
-无需密钥即可体验交互流程。在 Demo 尚未启动时运行 `SPRING_PROFILES_ACTIVE=offline ./agentctl.sh start`，在对话框输入 `/demo`。选择报告周期，再允许或拒绝模拟工具。执行过程默认展开，完成后自动折叠，手动选择优先。离线模式只演示交互，报告里的数字是样例。
+You can try the interaction flow without any API key. While the Demo is not running, run `SPRING_PROFILES_ACTIVE=offline ./agentctl.sh start` and type `/demo` in the chat box. Choose a report period, then allow or deny the simulated tool. Execution details are expanded by default and auto-collapse when finished; manual choices take precedence. Offline mode only demonstrates interaction; report numbers are samples.
 
-Demo 预置两个 Agent：`default`（通用助手，启用示例 Skill `demo-guide`，位于 `samples/spring-agent-kit-demo/src/main/resources/skills/demo-guide/SKILL.md`）和 `writer`（写作助手，启用 `demo-writer`，专注改写、润色、总结和中文文案）。可以分别询问“按示例格式帮我写一份报告”或“帮我润色这段文字”体验不同提示词与 Skill。当 `/agents` 返回至少两个 Agent 时，页面顶部会显示 Agent 选择器；选择器仅可在新建对话页切换，已有会话保持创建时绑定的 Agent；切换后会使用对应 Agent 的系统提示词、Skills 和可选模型列表。
+The Demo ships two Agents: `default` (通用助手 / General Assistant, with the `demo-guide` skill at `samples/spring-agent-kit-demo/src/main/resources/skills/demo-guide/SKILL.md`) and `writer` (写作助手 / Writing Assistant, with `demo-writer`, focused on rewriting, polishing, summarizing, and Chinese copywriting). Ask “按示例格式帮我写一份报告” or “帮我润色这段文字” to see the different prompts and skills. When `/agents` returns at least two Agents, an Agent selector appears in the header; switching is only available on the new-chat page, and an existing session stays bound to the Agent it was created with. Switching changes the system prompt, skills, and selectable model list used by the session.
 
-若 Demo 配置了自定义 `spring-agent-kit.ui.path`（例如当前示例配置的 `/assistant`），请访问对应页面地址；`agentctl.sh` 会自动读取该路径。
+If the Demo configures a custom `spring-agent-kit.ui.path` (for example `/assistant` in the current sample config), open the corresponding page URL; `agentctl.sh` detects that path automatically.
 
-Demo 已在单一 `application.yml` 中默认启用 MCP 示例（纯 Java 实现，无需额外 profile 或 Python）：
+The Demo enables its MCP example by default in a single `application.yml` (pure Java implementation, no extra profile or Python required):
 
 ```bash
 ./agentctl.sh restart
 ```
 
-`agentctl.sh restart` 启动 Demo 时会自动启用 Spring AI MCP stdio 客户端，并通过 Spring Boot `PropertiesLauncher` 启动同一个 Demo jar 中的 Java stdio MCP 服务 `io.github.springagentkit.demo.mcp.DemoMcpServer`。Agent 只在基础 `application.yml` 中定义一次：默认 Agent 直接列出六个 `mcp_*` 工具，`writer` 等其余 Agent 自动沿用基础定义；对应的 `mcp_*: ALLOW` 权限也集中在同一配置文件中。子进程默认使用当前 `java.home` 和相对 `samples/spring-agent-kit-demo` 工作目录的 `target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar`，可用 `MCP_DEMO_JAVA`、`MCP_DEMO_JAR` 覆盖。Demo 注册了 `McpToolNamePrefixGenerator` Bean，为 MCP 工具统一加上 `mcp_` 前缀：服务端的 `demo_add(a, b)` 在 Agent 配置中写作 `mcp_demo_add`，`tools` 和 `permissions` 也使用该名称，并设置为 `ALLOW`（纯本地加法演示；改成 `ASK` 可体验权限确认）。若同时连接多个 MCP 服务且存在同名工具，可在宿主侧实现自定义 `McpToolNamePrefixGenerator`，结合连接标识生成不同前缀以避免冲突。
+Starting the Demo with `agentctl.sh restart` automatically enables the Spring AI MCP stdio client and launches the Java stdio MCP server `io.github.springagentkit.demo.mcp.DemoMcpServer` inside the same Demo jar via Spring Boot `PropertiesLauncher`. Agents are defined only once in the base `application.yml`: the default Agent directly lists six `mcp_*` tools, and other Agents such as `writer` inherit the base definition; the corresponding `mcp_*: ALLOW` permissions are also centralized in the same file. The child process uses the current `java.home` by default and `target/spring-agent-kit-demo-0.1.0.jar` relative to the `samples/spring-agent-kit-demo` working directory; override them with `MCP_DEMO_JAVA` and `MCP_DEMO_JAR`. The Demo registers a `McpToolNamePrefixGenerator` bean that prefixes all MCP tools with `mcp_`: the server-side `demo_add(a, b)` is written as `mcp_demo_add` in Agent configuration, and `tools`/`permissions` use that name with `ALLOW` (a pure local addition demo; switch to `ASK` to try permission confirmation). If you connect multiple MCP servers with same-named tools, implement a custom connection-aware `McpToolNamePrefixGenerator` on the host side to avoid collisions.
 
-Demo MCP 服务还演示了异步长任务模式，提供以下工具（Agent 配置中使用带 `mcp_` 前缀的名称）：
+The Demo MCP server also demonstrates the async long-running task pattern with these tools (use the `mcp_`-prefixed names in Agent configuration):
 
-- `mcp_demo_submit_task`：提交异步模拟任务，参数 `{seconds: 1..120（默认 5）, label?: string}`，立即返回 `taskId`。
-- `mcp_demo_task_status`：非阻塞查询 `{taskId}`，返回 `running/succeeded/cancelled/failed/unknown`、进度、标签、已耗时和剩余时间。
-- `mcp_demo_task_result`：非阻塞读取 `{taskId}` 的结果或当前状态。
-- `mcp_demo_task_cancel`：请求取消运行中的任务；已完成的工作不会回滚。
-- `mcp_demo_wait_task`：最多等待 `{taskId, timeoutSeconds?: 1..10（默认 5）}`，超时返回仍在运行状态；MCP 客户端请求超时配置为 `30s`，大于该等待上限。
+- `mcp_demo_submit_task`: submits an async simulated task with `{seconds: 1..120 (default 5), label?: string}` and returns a `taskId` immediately.
+- `mcp_demo_task_status`: non-blocking status `{taskId}` returning `running/succeeded/cancelled/failed/unknown`, progress, label, elapsed and remaining time.
+- `mcp_demo_task_result`: non-blocking result/current-state read for `{taskId}`.
+- `mcp_demo_task_cancel`: requests cancellation of a running task; completed work is not rolled back.
+- `mcp_demo_wait_task`: waits up to `{taskId, timeoutSeconds?: 1..10 (default 5)}`; returns a still-running status on timeout. The MCP client request timeout is configured to `30s`, greater than this wait limit.
 
-可以尝试提问“提交一个 10 秒任务并查询结果”、“查看任务进度”或“取消这个任务”。推荐流程是 `submit -> status/result`，必要时用有界 `wait` 或 `cancel`，避免长时间阻塞 MCP 调用；任务状态仅保存在 Demo MCP 子进程内存中，进程或应用重启后会丢失。Agent Kit 自带的 `background-tools` 用于单个 Agent 轮次内的后台工具调用，而这里的 MCP 异步任务是 MCP 服务自身管理的独立任务，两者可以按场景组合使用。
+Try prompts such as “提交一个 10 秒任务并查询结果”, “查看任务进度”, or “取消这个任务”. The recommended flow is `submit -> status/result`, using a bounded `wait` or `cancel` when needed, to avoid blocking MCP calls for long periods. Task state lives only in the Demo MCP child process's memory and is lost when the process or application restarts. Agent Kit's `background-tools` handle background tool calls within a single Agent turn, while these MCP async tasks are independent tasks managed by the MCP service itself; the two can be combined as needed.
 
-## 服务管理脚本（agentctl.sh）
+## Service Management Script (agentctl.sh)
 
-项目根目录提供了 `agentctl.sh`，负责 Demo 的构建、启动、停止、重启、状态和日志：
+The repository root provides `agentctl.sh` for building, starting, stopping, restarting, checking status, and viewing Demo logs:
 
 ```bash
-cp .env.example .env      # 填好自己的 OPENAI_API_KEY 等配置，脚本会自动加载
-./agentctl.sh start       # 构建并在后台启动，就绪后输出实际 UI 地址（例如 http://localhost:8080/assistant）
-./agentctl.sh status      # 查看运行状态（PID + HTTP 状态码）
-./agentctl.sh logs        # 实时查看日志（Ctrl+C 退出查看，不影响服务）
-./agentctl.sh restart     # 重新构建并重启
-./agentctl.sh stop        # 停止服务
+cp .env.example .env      # Fill in your OPENAI_API_KEY and other settings; the script loads it automatically
+./agentctl.sh start       # Build and start in background, then print the actual UI URL (e.g. http://localhost:8080/assistant)
+./agentctl.sh status      # Show running status (PID + HTTP status code)
+./agentctl.sh logs        # Follow logs (Ctrl+C stops viewing, service keeps running)
+./agentctl.sh restart     # Rebuild and restart
+./agentctl.sh stop        # Stop the service
 ```
 
-- `agentctl.sh` 的访问地址会自动读取 `samples/spring-agent-kit-demo/src/main/resources/application.yml` 中的 `spring-agent-kit.ui.path`（默认 `/agent`），也可用环境变量 `SPRING_AGENT_KIT_UI_PATH`（或 `UI_PATH`）覆盖。
-- 若应用配置了 Servlet context path（`SERVER_SERVLET_CONTEXT_PATH`），脚本会将此前缀拼入就绪检查与状态 URL。
-- 运行产物、PID、日志都在 `.run/` 目录下（已忽略提交）
-- `SKIP_BUILD=1 ./agentctl.sh start` 可跳过构建直接启动
-- VS Code 用户：`终端 → 运行任务`（Terminal → Run Task）里已有 `agent: start / stop / restart / status / logs` 五个任务
+- `agentctl.sh` automatically reads `spring-agent-kit.ui.path` from `samples/spring-agent-kit-demo/src/main/resources/application.yml` for its URL (default `/agent`), and can be overridden with `SPRING_AGENT_KIT_UI_PATH` (or the `UI_PATH` alias).
+- If the application configures a Servlet context path (`SERVER_SERVLET_CONTEXT_PATH`), the script prepends it to readiness and status URLs.
+- Runtime artifacts, PID and logs live under `.run/` (ignored by Git).
+- `SKIP_BUILD=1 ./agentctl.sh start` skips the build and starts the existing jar.
+- VS Code users: `Terminal → Run Task` already contains the five tasks `agent: start / stop / restart / status / logs`.
 
-## 自定义与覆盖
+## Customization and Overrides
 
-**接管 Agent 行为**：声明自己的 `AgentService` Bean，默认实现会自动退让。
+**Take over Agent behavior**: declare your own `AgentService` bean and the default implementation backs off.
 
 ```java
 @Bean
@@ -194,58 +196,58 @@ AgentService agentService(MyDeps deps) {
 }
 ```
 
-**改页面样式/结构**（不改本仓库源码）：在自己项目中放置同名文件即可覆盖 jar 内资源。
+**Override page styles/structure** (without changing this repository): place same-named files in your own project to override resources in the jar.
 
-| 想覆盖的内容 | 放到自己项目的路径 |
+| What to override | Path in your project |
 | --- | --- |
-| 页面模板 | `src/main/resources/templates/spring-agent-kit/index.html` |
-| 样式 | `src/main/resources/META-INF/resources/spring-agent-kit/agent.css` |
-| 脚本 | `src/main/resources/META-INF/resources/spring-agent-kit/agent.js` |
+| Page template | `src/main/resources/templates/spring-agent-kit/index.html` |
+| Styles | `src/main/resources/META-INF/resources/spring-agent-kit/agent.css` |
+| Script | `src/main/resources/META-INF/resources/spring-agent-kit/agent.js` |
 
-**只关掉 UI、只保留后端**：`spring-agent-kit.ui.enabled=false`
+**Disable only the UI, keep the backend**: `spring-agent-kit.ui.enabled=false`
 
-## 接口
+## API
 
-| 方法 | 路径 | 说明 |
+| Method | Path | Description |
 | --- | --- | --- |
-| `GET` | `/agent` | 内置对话页面（新建会话） |
-| `GET` | `/agent/c/{sessionId}` | 指定会话的内置对话页面；非法会话 ID 返回 404 |
-| `POST` | `/agent/api/chat` | 请求体 `{"message": "..."}`，返回 `text/event-stream`；事件：`delta`（内容分片）、`error`（错误信息）、`done`（结束） |
+| `GET` | `/agent` | Built-in chat page (new session) |
+| `GET` | `/agent/c/{sessionId}` | Built-in chat page for a specific session; invalid session IDs return 404 |
+| `POST` | `/agent/api/chat` | Body `{"message": "..."}`, returns `text/event-stream`; events: `delta` (content chunk), `error` (error message), `done` (end) |
 
-### 会话 API
+### Session API
 
-新页面通过 `/agent/api` 下的接口管理会话。修改 UI 路径时一起修改前缀。请求使用同一登录态并遵守宿主 CSRF 策略。
+The new page manages sessions through endpoints under `/agent/api`. If you change the UI path, change this prefix too. Requests share the same login state and follow the host's CSRF policy.
 
-| 方法 | 相对路径 | 用途 |
+| Method | Relative Path | Purpose |
 | --- | --- | --- |
-| GET | `/agents` | Agent、可选模型、默认模型和模型元数据 |
-| GET | `/preferences` | 当前用户保存的偏好，如 `{"reasoningLevel":"high"}`，默认 `none` |
-| GET | `/sessions?offset=0&limit=100&q=` | 分页搜索会话 |
-| POST | `/sessions` | 用 `agentId`、`title` 创建会话，可指定 `model`、`reasoningLevel` |
-| GET | `/sessions/{id}` | 获取会话当前状态（包含 `model` 与 `reasoningLevel`） |
-| PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived`，也可修改 `reasoningLevel` |
-| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`skill`、`attachments` |
-| GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
-| POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
-| POST | `/sessions/{id}/cancel`、`/retry` | 在指定会话执行操作 |
-| POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
-| GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
+| GET | `/agents` | Agents, selectable models, default model, model metadata and skills |
+| GET | `/preferences` | Saved preference for the current user, e.g. `{"reasoningLevel":"high"}`, default `none` |
+| GET | `/sessions?offset=0&limit=100&q=` | Paginated session search |
+| POST | `/sessions` | Create a session with `agentId` and `title`; optional `model`, `reasoningLevel` |
+| GET | `/sessions/{id}` | Get current session state (including `model` and `reasoningLevel`) |
+| PATCH | `/sessions/{id}` | Update `title`, `pinned`, `archived`, and also `reasoningLevel` |
+| POST | `/sessions/{id}/messages` | Send `message` with a unique `clientMessageId`; optional `mode` (`queue` or `steer`), `model`, `reasoningLevel`, `skill`, `attachments` |
+| GET | `/sessions/{id}/events` | SSE; resume via `Last-Event-ID` or `after` |
+| POST | `/sessions/{id}/answers` | Answer the prompt for an `interactionId`; `answer` is a string |
+| POST | `/sessions/{id}/cancel`, `/retry` | Perform an operation on the session |
+| POST | `/sessions/{id}/fork` | Create a branch through a given `turnId` |
+| GET / POST | `/sessions/{id}/export`, `/sessions/import` | Export and import JSON |
 
-`/agents` 返回 `id`、`name`、`models`、`defaultModel`、`modelMetadata` 和 `skills`；`modelMetadata` 以模型名为键，值为 `{id, reasoningLevels, contextLength, outputLength, vision}`，`skills` 为按 Agent 配置顺序排列的 `[{"name","description"}]`。宿主默认 Agent 即使没有可选 `models`，也会返回宿主模型默认名及其元数据；没有启用 Skill 时 `skills` 为空数组。
+`/agents` returns `id`, `name`, `models`, `defaultModel`, `modelMetadata`, and `skills`; `modelMetadata` is keyed by model name with values `{id, reasoningLevels, contextLength, outputLength, vision}`, and `skills` is `[{"name","description"}]` in configured Agent order. Even if the host default Agent has no selectable `models`, it returns the host model default name and its metadata; when no skills are enabled, `skills` is an empty array.
 
-创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。消息可显式指定 `skill`，必须是该 Agent 已启用 Skill 名称之一（未知时返回 400），当前用户消息会附加该 Skill 的完整 `SKILL.md` 正文及明确标记，模型应直接遵循其指令，仅在需要参考文件或模板时再调用 `load_skill`；此时 `message` 可以为空，否则仍要求非空。前端输入 `/` 可打开 Skill 选择菜单。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
+When creating a session, `model` must belong to that Agent's selectable models; if the Agent has no selectable models, leave it blank to use `defaultModel`. An explicit `reasoningLevel` must be supported by the effective model and is saved as the current user's preference; when omitted or blank, the saved user preference is used (falling back to `none` if the model does not support it). `PATCH /sessions/{id}` validates and saves the user preference when changing `reasoningLevel`. When submitting a message, the effective model is resolved from the request `model`, then the session's saved model, then the Agent default model; an explicit `reasoningLevel` updates the session and user preference, otherwise the session's current level is used. A message may specify `skill`, which must be one of the Agent's enabled skill names (unknown values return 400). The current user message is then appended with the full `SKILL.md` body and explicit markers for that skill; the model should follow its instructions directly and call `load_skill` only if it needs references or templates. In this case `message` may be blank; otherwise a non-blank message is still required. Typing `/` in the frontend opens the skill selection menu. Image attachments (`image/png`, `image/jpeg`, `image/webp`) require `vision=true` on the effective model, otherwise they return 400.
 
-每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。`tool` 事件 `data` 包含 `id`、`name`、`status`、`arguments`（原始 JSON 参数字符串），终态 `succeeded`、`failed`、`denied`、`timeout` 还包含 `result`（返回给模型的输出或失败说明）。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
+Each SSE event contains a per-session monotonically increasing `id`, `type`, `turnId`, and `data`. Message events use types such as `delta`, `final`, and `usage`; when the model returns reasoning content, a `reasoning` event is emitted with `data` equal to `{"text": "..."}` and is only emitted for the main flow. `tool` events include `id`, `name`, `status`, and `arguments` (the raw JSON argument string) in `data`; terminal statuses `succeeded`, `failed`, `denied`, and `timeout` also include `result` (the output or failure message returned to the model). You can subscribe to events before submitting a message. Tasks keep running after the connection closes. On reconnect, only records after the given cursor are read. When receiving `question` or `permission`, send `data.interactionId` back in the `answers` request. Use `allow` or `deny` for authorization. When resending the same client message, reuse the original `clientMessageId`.
 
-取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支会复制所选成功轮次及其完整事件流（包括推理、文本增量、工具调用、计划/任务、用量、压缩、交互、最终回答与 done 状态），重新映射会话 ID、轮次 ID、事件序号及事件内的 `parentId` 引用，并保留用户消息附件；原会话保持不变，分叉后的会话处于空闲状态。导入导出只包含成功轮次的问答文本与原始附件，不包含执行事件；附件以 Base64 存放在导出 JSON 中，导入时会重新校验数量、大小、文件名和 MIME 类型，旧版不含 `attachments` 字段的导出仍可导入。导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符；附件仍受每条消息最多 4 个、共 5 MiB 的限制，大附件会增大导出体积并可能受宿主请求体上限约束。
+Cancellation does not undo business results already produced. After a service restart, unfinished turns are marked failed and retry starts a new turn. Forking a session copies the selected successful turns and their complete event streams (including reasoning, text deltas, tool calls, plan/task, usage, compaction, interactions, final answer, and done state), remaps session IDs, turn IDs, event sequence numbers, and `parentId` references inside events, and preserves user-message attachments; the source session is untouched and the forked session is idle. Export/import includes only the Q&A text and original attachments of successful turns, not execution events; attachments are stored as Base64 in the exported JSON and revalidated on import for count, size, filename, and MIME type. Legacy exports without an `attachments` field can still be imported. Sessions restored by import or fork use the Agent's default model and the current user's supported preference level. Import is limited to 1000 turns and 5,000,000 characters; attachments remain limited to at most 4 files and 5 MiB per message. Large attachments increase export size and may be constrained by the host's request body limit.
 
-### 存储和身份
+### Storage and Identity
 
-默认在进程工作目录创建 `spring-agent-kit.db`，Demo 使用 `samples/spring-agent-kit-demo/`。容器部署请挂载持久卷，限制访问权限并定期备份。历史中可能包含业务敏感信息。建表脚本位于 UI 模块的 `spring-agent-kit/sql/V1__sessions.sql`。启动时会自动为旧版 SQLite/MySQL 数据库的 `sak_sessions` 表补充 `model`、`reasoning_level` 列并创建 `sak_preferences` 表，已有会话默认空模型和 `none`。升级前仍建议备份数据库，回滚时使用匹配版本的备份。
+By default, `spring-agent-kit.db` is created in the process working directory; the Demo uses `samples/spring-agent-kit-demo/`. For container deployments, mount a persistent volume, restrict access permissions, and back up regularly. History may contain sensitive business information. The schema script lives at `spring-agent-kit/sql/V1__sessions.sql` in the UI module. On startup, existing SQLite/MySQL databases automatically get `model` and `reasoning_level` columns added to `sak_sessions` and the `sak_preferences` table created; existing sessions default to an empty model and `none`. Backing up before upgrades is still recommended, and rollbacks should use a backup from the matching version.
 
-登录用户使用宿主的 Servlet Principal。匿名用户依赖有效期为 30 天的 HttpOnly Cookie，清除或过期后无法通过原身份访问历史。需要跨租户隔离时提供 `AgentUserProvider` Bean，返回由可信租户和用户身份构成的稳定唯一标识。请在宿主侧保护页面和 API，限制匿名访问、上传大小和模型用量。
+Logged-in users use the host's Servlet Principal. Anonymous users rely on a 30-day HttpOnly cookie; clearing or expiring it makes prior history inaccessible under the original identity. For cross-tenant isolation, provide an `AgentUserProvider` bean returning a stable unique identifier composed of trusted tenant and user identity. Protect the page and API on the host side, and limit anonymous access, upload size, and model usage.
 
-使用独立数据库时，在宿主引入对应 JDBC 驱动并显式配置以下属性。Kit 不自动使用 `spring.datasource`，也不提供多副本执行协调。
+To use an external database, add the appropriate JDBC driver to the host and explicitly configure the following properties. The Kit does not automatically use `spring.datasource` and does not provide multi-replica execution coordination.
 
 ```yaml
 spring-agent-kit:
@@ -255,68 +257,89 @@ spring-agent-kit:
     password: ${SPRINGAGENTKIT_STORAGE_PASSWORD}
 ```
 
-### 定义 Agent 和工具
+### Defining Agents and Tools
 
-在宿主的 Spring Bean 上添加 `@AgentTools`，使用 Spring AI 的 `@Tool` 标记业务方法。也可以使用 Spring AI 的 `ToolCallback` 和 `ToolCallbackProvider`。在 Agent 的 `tools` 中显式选择工具名。宿主仍需校验当前用户是否可以访问对应业务资源。
+Add `@AgentTools` to a host Spring bean and mark business methods with Spring AI's `@Tool`. Spring AI's `ToolCallback` and `ToolCallbackProvider` are also supported. Explicitly select tool names in the Agent's `tools`. The host must still verify whether the current user can access the corresponding business resources.
 
 ```yaml
 spring-agent-kit:
   agents:
     - id: sales
-      name: 销售助手
-      system-prompt: "仅在用户询问订单时查询订单。"
+      name: Sales Assistant
+      system-prompt: "Only query orders when the user asks about orders."
       tools: [queryOrder]
       permissions:
         queryOrder: ASK
       max-steps: 12
     - id: writer
-      name: 写作助手
-      system-prompt: "帮助用户撰写和修改文稿。"
+      name: Writing Assistant
+      system-prompt: "Help users write and revise documents."
 ```
 
-上例需要宿主注册名为 `queryOrder` 的工具。也可声明由 `AgentDefinition.of(id, name, systemPrompt, tools)` 创建的 Bean。需要动态控制时实现 `ToolPolicy`。策略包括允许（ALLOW）、询问（ASK）和拒绝（DENY）。即使经过用户确认，写操作也需由业务服务鉴权并保证幂等。
+The example above requires a host tool named `queryOrder`. Beans created with `AgentDefinition.of(id, name, systemPrompt, tools)` are also supported. Implement `ToolPolicy` for dynamic control. Policies include allow (ALLOW), ask (ASK), and deny (DENY). Even after user confirmation, write operations must be authorized and idempotent in the business service.
 
-| Agent 配置 | 默认值 | 用途 |
+| Agent Configuration | Default | Purpose |
 | --- | --- | --- |
-| `models` | 空 | 可选模型名列表，未指定时使用宿主模型 |
-| `delegates` | 空 | 可调用的子 Agent ID |
-| `background-tools` | 空 | 在本轮中异步执行的工具，须同时列入 `tools` |
-| `skills` | 空 | 可加载的 Skill 名称 |
-| `max-steps` | 24 | 单轮最大执行步数 |
-| `max-tokens` | 128000 | 单轮累计 Token 预算 |
-| `context-chars` | 96000 | 上下文字符预算 |
-| `timeout-seconds` | 600 | 单轮时间限制 |
-| `tool-timeout-seconds` | 60 | 工具时间限制 |
+| `models` | Empty | Selectable model names; uses the host model when unspecified |
+| `delegates` | Empty | Sub-Agent IDs that can be called |
+| `background-tools` | Empty | Tools executed asynchronously within the turn; must also be listed in `tools` |
+| `skills` | Empty | Skill names that can be loaded |
+| `max-steps` | 24 | Maximum execution steps per turn |
+| `max-tokens` | 128000 | Cumulative token budget per turn |
+| `context-chars` | 96000 | Context character budget |
+| `timeout-seconds` | 600 | Per-turn time limit |
+| `tool-timeout-seconds` | 60 | Tool time limit |
 
-### 扩展能力
+### Extensions
 
-- 默认工具包括 `ask_question`、`todo_write` 和 `current_time`。配置 `delegates` 后可通过 `spawn_agent` 分派独立任务。后台任务随本轮结束，可通过 `task_status`、`task_wait` 和 `task_cancel` 管理。
-- 将指令放到 `src/main/resources/skills/sales-analysis/SKILL.md`，在 Agent 上设置 `skills: [sales-analysis]`。也可设置 `spring-agent-kit.skills-directory` 指向受信任的外部根目录。按目录名选择，`load_skill` 按需读取正文和 `references/`、`templates/` 下的 `.md`/`.txt` 参考文件，不执行脚本。Demo 已自带 `demo-guide` Skill 作为可运行示例。
-- MCP 连接由宿主的 Spring AI 客户端配置。将客户端提供的 `ToolCallbackProvider` 注册为 Bean，再把允许使用的回调名称加入 `tools`。Demo 已在单一 `application.yml` 中默认启用基于 `spring-ai-starter-mcp-client` 和 MCP Java SDK 的纯 Java stdio 示例（服务端工具 `demo_add` 与异步任务工具 `demo_submit_task`、`demo_task_status`、`demo_task_result`、`demo_task_cancel`、`demo_wait_task` 经 `McpToolNamePrefixGenerator` 暴露为 `mcp_...`，由同一 Demo jar 通过 `PropertiesLauncher` 启动）；自定义 MCP 服务同样需要把带前缀后的工具名显式加入 `tools`，并按需配置 `permissions`。
-- 宿主提供可唯一确定的 Spring AI `VectorStore` 后，将 `knowledge_search` 加入 `tools`。默认按文档元数据 `userId` 过滤，只有公开共享语料才应开启 `spring-agent-kit.shared-knowledge=true`。多租户应用需确保用户标识包含租户范围。
-- 宿主注册 `WebSearchProvider` Bean 后可选择 `web_search`。使用 `web_fetch` 前须在 `spring-agent-kit.web.allowed-origins` 中配置受信任的 HTTPS 来源，例如 `[https://docs.example.org]`。只允许精确匹配的来源，不跟随重定向，最多读取 256 KiB UTF-8 文本。两个工具都需要在 `tools` 中显式选择。
-- 工具可从 Spring AI `ToolContext` 中取得 `userId`、`sessionId`、`agentId` 和 `attachments`。后台执行时不要依赖 HTTP 请求线程上的登录上下文。
-- 上传使用 `{name, mimeType, data}`，其中 `data` 为 Base64。每条消息最多 4 个附件，共 5 MiB，支持 UTF-8 文本、Markdown、CSV、JSON 及 PNG、JPEG、WebP。图片需要生效模型配置 `vision: true`，否则返回 400。附件仅用于普通排队消息。
-- 宿主注册 `io.github.springagentkit.ui.DocumentParser` Bean 后可上传 PDF。由宿主实现 `parsePdf`，限制解析时间、内存和页数，提取的文本进入当前轮上下文。Demo 已内置基于 Apache PDFBox 3 的示例实现 `PdfDocumentParser`：最多 50 页、最多提取约 60000 字符（超出时截断并附提示）、10 秒解析时限、32 MiB 主内存上限，无可提取文本时返回提示文本；因此 Demo 直接支持 PDF 上传。宿主自定义实现仍需根据自身部署限制解析时间、内存和页数。
+- Built-in tools include `ask_question`, `todo_write`, and `current_time`. With `delegates` configured, `spawn_agent` can dispatch independent tasks. Background tasks end with the turn and can be managed via `task_status`, `task_wait`, and `task_cancel`.
+- Put instructions at `src/main/resources/skills/sales-analysis/SKILL.md` and set `skills: [sales-analysis]` on the Agent. You can also set `spring-agent-kit.skills-directory` to a trusted external root directory. Select by directory name; `load_skill` reads the body and reference `.md`/`.txt` files under `references/` and `templates/` on demand, and does not execute scripts. The Demo includes `demo-guide` and `demo-writer` skills as runnable examples.
+- MCP connections are configured by the host's Spring AI client. Register the client-provided `ToolCallbackProvider` as a bean, then add the allowed callback names to `tools`. The Demo enables a pure Java stdio example using `spring-ai-starter-mcp-client` and the MCP Java SDK by default in the single `application.yml` (server-side tools `demo_add` and async task tools `demo_submit_task`, `demo_task_status`, `demo_task_result`, `demo_task_cancel`, `demo_wait_task` are exposed as `mcp_...` through `McpToolNamePrefixGenerator` and launched from the same Demo jar via `PropertiesLauncher`); custom MCP services likewise need prefixed tool names explicitly added to `tools` and `permissions` configured as needed.
+- After the host provides a uniquely determinable Spring AI `VectorStore`, add `knowledge_search` to `tools`. By default it filters by document metadata `userId`; enable `spring-agent-kit.shared-knowledge=true` only for publicly shared corpora. Multi-tenant applications must ensure the user identifier includes tenant scope.
+- After the host registers a `WebSearchProvider` bean, `web_search` becomes selectable. Before using `web_fetch`, configure trusted HTTPS origins in `spring-agent-kit.web.allowed-origins`, e.g. `[https://docs.example.org]`. Only exact-match origins are allowed; redirects are not followed; at most 256 KiB of UTF-8 text is read. Both tools must be explicitly selected in `tools`.
+- Tools can read `userId`, `sessionId`, `agentId`, and `attachments` from Spring AI's `ToolContext`. Do not rely on login context from the HTTP request thread during background execution.
+- Uploads use `{name, mimeType, data}`, where `data` is Base64. Each message allows at most 4 attachments totaling 5 MiB, supporting UTF-8 text, Markdown, CSV, JSON, and PNG, JPEG, WebP. Images require `vision: true` on the effective model, otherwise they return 400. Attachments are only supported for normal queued messages.
+- Register an `io.github.springagentkit.ui.DocumentParser` bean on the host to enable PDF uploads. The host implements `parsePdf` with limits on parse time, memory, and page count; extracted text enters the current turn context. The Demo includes a sample implementation `PdfDocumentParser` based on Apache PDFBox 3: up to 50 pages, up to ~60000 extracted characters (truncated with a note when exceeded), a 10-second parse deadline, 32 MiB main-memory limit, and a fallback note when no extractable text exists; so the Demo supports PDF uploads directly. Custom host implementations must still enforce their own limits for parse time, memory, and page count.
 
-自定义 `AgentService` 会走兼容路径，只接收当前轮文本。需要历史、附件和交互事件时，实现 `AgentEngine`。内置运行时按最近 100 个成功轮次的问答文本构造上下文，超出字符预算时截取早期消息片段。附件和工具协议不会逐字重放到后续轮次。模型供应商决定实际缓存命中情况。子 Agent 支持一层委派，共用主轮次预算。
+A custom `AgentService` uses a compatibility path and receives only the current turn's text. To get history, attachments, and interaction events, implement `AgentEngine`. The built-in runtime builds context from the Q&A text of the most recent 100 successful turns, trimming early messages when the character budget is exceeded. Attachments and tool protocols are not replayed verbatim in later turns. The model provider determines actual cache hits. Sub-Agents support one level of delegation and share the main turn budget.
 
-### 页面嵌入
+### Page Embedding
 
-在同源页面引入以下脚本显示悬浮入口。指定 `data-target="#assistant"` 可将页面嵌入已有容器，容器需设置高度。应用有上下文路径时，脚本地址和页面地址都要加此前缀。宿主的响应头需允许同源 iframe。
+Include the following script in a same-origin page to show the floating entry. Specify `data-target="#assistant"` to embed the page in an existing container; the container needs a height. If the application has a context path, add that prefix to both the script URL and the page URL. The host response headers must allow same-origin iframes.
 
 ```html
 <script src="/spring-agent-kit/widget.js" data-path="/agent" defer></script>
 ```
 
-通过 `spring-agent-kit.ui.logo`、`welcome`、`suggestions` 分别配置图标路径、欢迎语和推荐问题列表。
+Configure the icon path, welcome text, and suggested questions via `spring-agent-kit.ui.logo`, `welcome`, and `suggestions`.
 
-## 开发验证
+## Development Verification
 
-- `mvn verify` 运行 Java 测试并构建所有模块。测试使用本地模拟服务与隔离的 SQLite 数据库，无需模型密钥。
-- `python3 spring-agent-kit-ui/src/test/browser/verify.py` 用本机 Chrome 或 Chromium 检查桌面和手机布局。可用 `CHROME_BIN` 指定可执行文件。该测试使用模拟的 HTTP 与 SSE 响应。Python 和 Chrome 仅用于开发验证。
-- `bash -n agentctl.sh` 和 `git diff --check` 分别检查服务脚本语法和补丁空白字符。
+- `mvn verify` runs the Java tests and builds all modules. Tests use local mock services and isolated SQLite databases; no model API key is needed.
+- `python3 spring-agent-kit-ui/src/test/browser/verify.py` checks desktop and mobile layouts using local Chrome or Chromium. Use `CHROME_BIN` to specify the executable. The test uses mocked HTTP and SSE responses. Python and Chrome are only needed for development verification.
+- `bash -n agentctl.sh` and `git diff --check` check service script syntax and patch whitespace, respectively.
 
-## 许可证
+## Releasing to Maven Central
+
+Prerequisites:
+
+- Verify ownership of the `io.github.leyen-me` namespace on [central.sonatype.com](https://central.sonatype.com/) (GitHub namespace verification through the `leyen-me` account).
+- Configure a GPG key for signing and publish the public key to a keyserver.
+- Add a `central` server entry in `~/.m2/settings.xml` with a Central Portal user token; never commit credentials or tokens.
+- Review the `developers` and `scm` metadata in `pom.xml` (update the placeholder developer email if desired).
+
+Repository: <https://github.com/leyen-me/spring-agent-kit>
+
+```bash
+mvn -Prelease clean deploy
+```
+
+The `release` profile is inactive by default so ordinary builds and `mvn verify` do not require signing or publishing configuration. Under `-Prelease`, sources and Javadoc jars are attached, artifacts are signed with GPG, and `central-publishing-maven-plugin` publishes them with `autoPublish=true`. The demo module sets `maven.deploy.skip=true`, so only the library modules and the parent POM are published. For a local plugin/Javadoc sanity check without GPG signing:
+
+```bash
+mvn -Prelease -Dgpg.skip=true -DskipTests verify
+```
+
+## License
 
 [Apache License 2.0](LICENSE)

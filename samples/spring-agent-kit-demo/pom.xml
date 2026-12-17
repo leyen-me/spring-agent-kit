@@ -5,9 +5,9 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>io.github.springagentkit</groupId>
+        <groupId>io.github.leyen-me</groupId>
         <artifactId>spring-agent-kit</artifactId>
-        <version>0.1.0-SNAPSHOT</version>
+        <version>0.1.0</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
 
@@ -15,9 +15,17 @@
     <name>Spring Agent Kit :: Demo</name>
     <description>Minimal Spring Boot app showing that one starter dependency is all it takes.</description>
 
+    <properties>
+        <!-- Demo application is a sample, not a published Maven Central artifact. -->
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <skipPublishing>true</skipPublishing>
+        <maven.source.skip>true</maven.source.skip>
+        <maven.javadoc.skip>true</maven.javadoc.skip>
+    </properties>
+
     <dependencies>
         <dependency>
-            <groupId>io.github.springagentkit</groupId>
+            <groupId>io.github.leyen-me</groupId>
             <artifactId>spring-agent-kit-starter-openai</artifactId>
         </dependency>
         <dependency>

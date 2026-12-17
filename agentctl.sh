@@ -20,7 +20,7 @@ PID_FILE="$RUN_DIR/demo.pid"
 LOG_FILE="$RUN_DIR/demo.log"
 BUILD_LOG="$RUN_DIR/build.log"
 DEMO_DIR="$ROOT_DIR/samples/spring-agent-kit-demo"
-JAR_FILE="$DEMO_DIR/target/spring-agent-kit-demo-0.1.0-SNAPSHOT.jar"
+JAR_FILE="$DEMO_DIR/target/spring-agent-kit-demo-0.1.0.jar"
 
 # 加载 .env
 if [[ -f "$ROOT_DIR/.env" ]]; then
