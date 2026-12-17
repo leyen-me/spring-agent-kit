@@ -113,7 +113,7 @@ spring-agent-kit
 | `spring-agent-kit.models.<name>.output-length` | `32000` | 单轮输出 Token 上限（1–`context-length`），运行时作为 `maxTokens` 传给模型 |
 | `spring-agent-kit.models.<name>.vision` | `false` | 模型是否支持图片输入；关闭时拒绝 `image/*` 附件 |
 
-主题主色示例（未配置时沿用内置绿色，配置后自动生成浅色背景与深色模式高对比强调色）：
+主题主色示例（未配置时沿用内置绿色，配置后自动生成浅色背景、深色模式高对比强调色，并让默认品牌图标跟随主色）：
 
 ```yaml
 spring-agent-kit:

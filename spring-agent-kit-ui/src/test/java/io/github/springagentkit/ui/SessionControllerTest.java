@@ -154,7 +154,8 @@ class SessionControllerTest {
 			assertThat(response.statusCode()).as(path).isEqualTo(200);
 			assertThat(response.headers().firstValue("Cache-Control")).as(path).hasValueSatisfying(
 					value -> assertThat(value).contains("no-store"));
-			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"")
+			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"",
+					"fill=\"var(--brand-a, #38ae77)\"", "fill=\"var(--brand-b, #097859)\"")
 					.containsPattern("/spring-agent-kit/agent\\.css\\?v=[0-9a-f]{16}")
 					.containsPattern("/spring-agent-kit/agent\\.js\\?v=[0-9a-f]{16}")
 					.doesNotContain("--accent:");

@@ -7,8 +7,9 @@ import java.util.regex.Pattern;
  * Derives light/dark UI accent palettes from a configured brand accent.
  *
  * <p>Mix weights follow the built-in styling: light tint is 12% accent mixed
- * with white, dark accent is 55% accent mixed with white, and dark tint is 20%
- * accent mixed with the dark background {@code #191c1a}.</p>
+ * with white, dark accent is 55% accent mixed with white, dark tint is 20%
+ * accent mixed with the dark background {@code #191c1a}, and the secondary
+ * brand shade is 70% accent mixed with black.</p>
  */
 final class ThemePalette {
 
@@ -26,10 +27,13 @@ final class ThemePalette {
 
 	private static final double DARK_TINT_ACCENT_WEIGHT = 0.20;
 
-	record Palette(String accent, String tint, String darkAccent, String darkTint) {
+	private static final double BRAND_DARK_ACCENT_WEIGHT = 0.70;
+
+	record Palette(String accent, String tint, String darkAccent, String darkTint, String brandA, String brandB) {
 
 		String css() {
-			return ":root { --accent: " + this.accent + "; --tint: " + this.tint + "; }\n"
+			return ":root { --accent: " + this.accent + "; --tint: " + this.tint + "; --brand-a: " + this.brandA
+					+ "; --brand-b: " + this.brandB + "; }\n"
 					+ ":root[data-theme=dark] { --accent: " + this.darkAccent + "; --tint: " + this.darkTint + "; }";
 		}
 
@@ -41,7 +45,8 @@ final class ThemePalette {
 	static Palette fromAccent(String accent) {
 		String base = normalizeHex(accent);
 		return new Palette(base, mix(base, WHITE, LIGHT_TINT_ACCENT_WEIGHT),
-				mix(base, WHITE, DARK_ACCENT_WEIGHT), mix(base, DARK_BACKGROUND, DARK_TINT_ACCENT_WEIGHT));
+				mix(base, WHITE, DARK_ACCENT_WEIGHT), mix(base, DARK_BACKGROUND, DARK_TINT_ACCENT_WEIGHT), base,
+				mix(base, BLACK, BRAND_DARK_ACCENT_WEIGHT));
 	}
 
 	static String normalizeHex(String color) {

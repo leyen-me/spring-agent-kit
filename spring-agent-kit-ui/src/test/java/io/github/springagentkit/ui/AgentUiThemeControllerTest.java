@@ -71,7 +71,7 @@ class AgentUiThemeControllerTest {
 					HttpResponse.BodyHandlers.ofString());
 			assertThat(response.statusCode()).as(path).isEqualTo(200);
 			assertThat(response.body()).as(path)
-					.contains(":root { --accent: #2563eb; --tint: #e5ecfd; }",
+					.contains("--accent: #2563eb", "--tint: #e5ecfd", "--brand-a: #2563eb", "--brand-b: #1a45a5",
 							":root[data-theme=dark] { --accent: #87a9f4; --tint: #1b2a44; }");
 		}
 	}
