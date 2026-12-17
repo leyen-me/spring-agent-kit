@@ -144,12 +144,24 @@ final class ToolExecutor {
 	}
 
 	private ToolResponse result(ToolCall call, String status, String output) {
-		status(call, status);
+		emitTool(call, status, output == null ? "" : output);
 		return new ToolResponse(call.id(), call.name(), output);
 	}
 
 	private void status(ToolCall call, String status) {
-		this.channel.emit("tool", Map.of("id", call.id(), "name", call.name(), "status", status));
+		emitTool(call, status, null);
+	}
+
+	private void emitTool(ToolCall call, String status, String result) {
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put("id", call.id());
+		data.put("name", call.name());
+		data.put("status", status);
+		data.put("arguments", call.arguments() == null ? "" : call.arguments());
+		if (result != null) {
+			data.put("result", result);
+		}
+		this.channel.emit("tool", data);
 	}
 
 }

@@ -388,13 +388,40 @@
 
   connection.emit(7, 'delta', {text:'Check'});
   connection.emit(8, 'delta', {text:'ing '});
-  connection.emit(9, 'tool', {id:'tool', name:'report', status:'running'});
-  const toolRow = turn.querySelector('.tool-row');
-  assert(toolRow && toolRow.dataset.status === 'running', 'Running tool row missing');
-  assert(toolRow.textContent.startsWith('report · '), 'Tool row text missing');
-  assert(toolRow.querySelector('.spin'), 'Running tool should show spinner');
-  connection.emit(10, 'tool', {id:'tool', name:'report', status:'succeeded'});
-  assert(toolRow.dataset.status === 'succeeded' && toolRow.querySelector('.status-succeeded'), 'Succeeded tool status missing');
+  const toolArgs = JSON.stringify({path:'/tmp/demo.txt', lines:10});
+  const toolResult = JSON.stringify({ok:true, value:5.5});
+  connection.emit(9, 'tool', {id:'tool', name:'report', status:'running', arguments:toolArgs});
+  const toolRow = turn.querySelector('details.tool-row');
+  assert(toolRow && toolRow.tagName === 'DETAILS' && !toolRow.open && toolRow.dataset.status === 'running',
+    'Running tool row should be a collapsed details element');
+  assert(toolRow.querySelector('.tool-name')?.textContent === 'report', 'Tool name missing from summary');
+  const runningSummaryText = toolRow.querySelector('summary').textContent.trim();
+  assert(runningSummaryText === 'report' && !/已完成|Completed|运行中|Running/.test(runningSummaryText),
+    'Tool summary should not show visible status text');
+  assert(toolRow.querySelector('.spin') && toolRow.querySelector('.status-running'), 'Running tool should show spinner');
+  toolRow.querySelector('summary').click();
+  assert(toolRow.open, 'Tool row should expand on summary click');
+  const runningSections = toolRow.querySelectorAll('.tool-section');
+  assert(runningSections.length === 1, 'Running tool should show arguments only');
+  assert(['Arguments','参数'].includes(runningSections[0].querySelector('.tool-label')?.textContent),
+    'Arguments label missing');
+  const argsJson = toolRow.querySelector('.tool-json');
+  assert(argsJson && argsJson.textContent === JSON.stringify(JSON.parse(toolArgs), null, 2)
+    && argsJson.textContent.includes('\n  "path"'), 'Tool arguments should be pretty-printed JSON');
+  connection.emit(10, 'tool', {id:'tool', name:'report', status:'succeeded', arguments:toolArgs, result:toolResult});
+  assert(toolRow.open, 'Expanded tool row should preserve its open state across status updates');
+  assert(toolRow.dataset.status === 'succeeded' && toolRow.querySelector('.status-succeeded')
+    && !toolRow.querySelector('.spin'), 'Succeeded tool status icon missing');
+  assert(toolRow.querySelector('summary').textContent.trim() === 'report',
+    'Succeeded tool summary should not show visible status text');
+  const completedSections = toolRow.querySelectorAll('.tool-section');
+  assert(completedSections.length === 2, 'Succeeded tool should show arguments and result');
+  assert(['Result','结果'].includes(completedSections[1].querySelector('.tool-label')?.textContent),
+    'Result label missing');
+  assert(!completedSections[1].classList.contains('error'), 'Succeeded result should not use error styling');
+  const resultJson = completedSections[1].querySelector('.tool-json');
+  assert(resultJson && resultJson.textContent === JSON.stringify(JSON.parse(toolResult), null, 2)
+    && resultJson.textContent.includes('\n  "value": 5.5'), 'Tool result should be pretty-printed JSON');
   connection.emit(11, 'delta', {text:'**Final** '});
   connection.emit(12, 'delta', {text:'<img src=x>'});
   connection.emit(12, 'delta', {text:'duplicate'});
@@ -452,11 +479,28 @@
   assert(next.querySelector('.reasoning-block')?.textContent.includes('Thinking through it'), 'Reasoning block missing');
   assert(next.querySelector('.reasoning-text')?.textContent === 'Thinking through it',
     'Rapid reasoning events should render concatenated text without duplicates');
-  connection.emit(19, 'plan', {text:'Execution plan'});
+  connection.emit(19, 'tool', {
+    id:'fail-tool', name:'report', status:'failed',
+    arguments:JSON.stringify({path:'/secret'}), result:'Permission denied: read failed'
+  });
+  const failedRow = next.querySelector('details.tool-row[data-status="failed"]');
+  assert(failedRow && !failedRow.open, 'Failed tool row should start collapsed');
+  assert(failedRow.querySelector('summary').textContent.trim() === 'report',
+    'Failed tool summary should not show visible status text');
+  failedRow.querySelector('summary').click();
+  assert(failedRow.open, 'Failed tool row should expand');
+  const errorSection = failedRow.querySelector('.tool-section.error');
+  assert(errorSection && ['Error','错误'].includes(errorSection.querySelector('.tool-label')?.textContent)
+    && errorSection.querySelector('.tool-json')?.textContent === 'Permission denied: read failed',
+    'Failed tool error section missing');
+  connection.emit(20, 'task', {id:'task-bg', name:'background', status:'running'});
+  const taskRow = next.querySelector('details.tool-row[data-status="running"]');
+  assert(taskRow && taskRow.querySelector('.tool-empty'), 'Task row should render missing-detail placeholders safely');
+  connection.emit(21, 'plan', {text:'Execution plan'});
   next.querySelector('summary').click();
   assert(!next.open, 'Manual collapse should be preserved');
   next.querySelector('summary').click();
-  connection.emit(20, 'done', {text:'Ready'});
+  connection.emit(22, 'done', {text:'Ready'});
   assert(next.open, 'Manual expansion must override automatic collapse');
   assert(document.querySelector('article:last-child .prose').textContent === 'Ready', 'Final text missing');
 

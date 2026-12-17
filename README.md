@@ -229,7 +229,7 @@ AgentService agentService(MyDeps deps) {
 
 创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。消息可显式指定 `skill`，必须是该 Agent 已启用 Skill 名称之一（未知时返回 400），当前用户消息会附加该 Skill 的完整 `SKILL.md` 正文及明确标记，模型应直接遵循其指令，仅在需要参考文件或模板时再调用 `load_skill`；此时 `message` 可以为空，否则仍要求非空。前端输入 `/` 可打开 Skill 选择菜单。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
 
-每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
+每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。`tool` 事件 `data` 包含 `id`、`name`、`status`、`arguments`（原始 JSON 参数字符串），终态 `succeeded`、`failed`、`denied`、`timeout` 还包含 `result`（返回给模型的输出或失败说明）。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 
 取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支会复制所选成功轮次及其完整事件流（包括推理、文本增量、工具调用、计划/任务、用量、压缩、交互、最终回答与 done 状态），重新映射会话 ID、轮次 ID、事件序号及事件内的 `parentId` 引用，并保留用户消息附件；原会话保持不变，分叉后的会话处于空闲状态。导入导出只包含成功轮次的问答文本与原始附件，不包含执行事件；附件以 Base64 存放在导出 JSON 中，导入时会重新校验数量、大小、文件名和 MIME 类型，旧版不含 `attachments` 字段的导出仍可导入。导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符；附件仍受每条消息最多 4 个、共 5 MiB 的限制，大附件会增大导出体积并可能受宿主请求体上限约束。
 

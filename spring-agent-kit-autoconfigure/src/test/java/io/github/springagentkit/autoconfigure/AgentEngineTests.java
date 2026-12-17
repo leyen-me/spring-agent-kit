@@ -114,6 +114,72 @@ class AgentEngineTests {
 			assertThat(this.orders.calls.get()).isZero();
 			assertThat(this.channel.events).containsOnlyOnce("permission");
 			assertThat(this.model.names(1)).doesNotContain("order");
+			assertThat(this.channel.toolEvents).hasSize(2);
+			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event)
+					.containsEntry("status", "denied")
+					.containsEntry("arguments", "{\"number\":3}"));
+			assertThat(this.channel.toolEvents.get(0)).containsEntry("result", "Denied. Do not retry.");
+			assertThat(this.channel.toolEvents.get(1)).containsEntry("result", "Not available. Do not retry.");
+		});
+	}
+
+	@Test
+	void toolEventsIncludeArgumentsAndTerminalResults() {
+		configured().run(context -> {
+			this.model.call("order", "{\"number\":3}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.toolEvents).hasSize(2);
+			assertThat(this.channel.toolEvents.get(0))
+					.containsEntry("id", "id0")
+					.containsEntry("name", "order")
+					.containsEntry("status", "running")
+					.containsEntry("arguments", "{\"number\":3}")
+					.doesNotContainKey("result");
+			assertThat(this.channel.toolEvents.get(1))
+					.containsEntry("id", "id0")
+					.containsEntry("name", "order")
+					.containsEntry("status", "succeeded")
+					.containsEntry("arguments", "{\"number\":3}");
+			assertThat((String) this.channel.toolEvents.get(1).get("result")).contains("alice:3").isNotBlank();
+		});
+	}
+
+	@Test
+	void failedAndTimeoutToolEventsIncludeFailureMessages() {
+		configured().run(context -> {
+			this.model.call("order", "[]");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.toolEvents).hasSize(1);
+			assertThat(this.channel.toolEvents.get(0))
+					.containsEntry("status", "failed")
+					.containsEntry("arguments", "[]")
+					.containsEntry("result", "Expected a JSON object of at most 65536 characters.");
+		});
+		this.channel.toolEvents.clear();
+		this.model.calls.clear();
+		configured().run(context -> {
+			this.model.call("order", "{\"number\":-2}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.toolEvents).hasSize(2);
+			assertThat(this.channel.toolEvents.get(0)).containsEntry("status", "running")
+					.containsEntry("arguments", "{\"number\":-2}");
+			assertThat(this.channel.toolEvents.get(1))
+					.containsEntry("status", "failed")
+					.containsEntry("arguments", "{\"number\":-2}")
+					.containsEntry("result", "Tool failed. Do not retry.");
+		});
+		this.channel.toolEvents.clear();
+		this.model.calls.clear();
+		configured().withPropertyValues("spring-agent-kit.agents[0].tool-timeout-seconds=1").run(context -> {
+			this.model.call("order", "{\"number\":-1}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.toolEvents).hasSize(2);
+			assertThat(this.channel.toolEvents.get(0)).containsEntry("status", "running")
+					.containsEntry("arguments", "{\"number\":-1}");
+			assertThat(this.channel.toolEvents.get(1))
+					.containsEntry("status", "timeout")
+					.containsEntry("arguments", "{\"number\":-1}")
+					.containsEntry("result", "Timed out. Outcome unknown. Do not retry.");
 		});
 	}
 
@@ -396,6 +462,9 @@ class AgentEngineTests {
 		@Tool(description = "Read an order")
 		public String order(int number, ToolContext context) throws InterruptedException {
 			this.calls.incrementAndGet();
+			if (number == -2) {
+				throw new IllegalStateException("demo failure");
+			}
 			if (number < 0) {
 				try {
 					new CountDownLatch(1).await(10, TimeUnit.SECONDS);
@@ -448,6 +517,7 @@ class AgentEngineTests {
 
 	static class Collector implements AgentChannel {
 		final List<String> events = new ArrayList<>();
+		final List<Map<String, Object>> toolEvents = new ArrayList<>();
 		boolean allow = true;
 		String answer;
 		String reasoning = "";
@@ -460,6 +530,9 @@ class AgentEngineTests {
 			}
 			if ("reasoning".equals(type)) {
 				this.reasoning += data.get("text");
+			}
+			if ("tool".equals(type)) {
+				this.toolEvents.add(data);
 			}
 		}
 

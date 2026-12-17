@@ -490,7 +490,10 @@
     question:['回答问题','Answer'], permission:['需要授权','Approval required'], answer:['输入回答','Your answer'],
     usage:['输入 / 输出 / 缓存读取 / 缓存写入','Input / output / cache read / cache write'],
     context:['上下文','Context'], thinking:['思考','Thinking'],
-    compaction:['已压缩上下文','Context compressed'], plan:['计划','Plan'], succeeded:['已完成','Completed'],
+    compaction:['已压缩上下文','Context compressed'], plan:['计划','Plan'],
+    arguments:['参数','Arguments'], result:['结果','Result'], toolError:['错误','Error'],
+    noArguments:['无参数','No arguments'], noResult:['无结果','No result'],
+    succeeded:['已完成','Completed'],
     denied:['已拒绝','Denied'], timeout:['已超时','Timed out'], failure:['执行失败','Failed'],
     files:['最多 4 个文件，合计 5 MiB，仅限文本、Markdown、CSV、JSON、PNG、JPEG、WebP',
       'Up to 4 files, 5 MiB total. Text, Markdown, CSV, JSON, PNG, JPEG or WebP only'],
@@ -1575,16 +1578,53 @@
       }
     }
   }
+  function formatJson(value) {
+    if (value === undefined || value === null) return '';
+    if (typeof value === 'string') {
+      if (!value.trim()) return '';
+      try {
+        return JSON.stringify(JSON.parse(value), null, 2);
+      } catch {
+        return value;
+      }
+    }
+    try {
+      const formatted = JSON.stringify(value, null, 2);
+      return formatted === undefined ? String(value) : formatted;
+    } catch {
+      return String(value);
+    }
+  }
   function renderTool(row, data) {
     const status = typeof data?.status === 'string' && data.status ? data.status : 'running';
     const key = status === 'failed' ? 'failure' : status;
     const labelText = labels[key] ? t(key) : status;
     const iconName = {running:'spinner', succeeded:'check', failed:'close', denied:'ban', cancelled:'stop', timeout:'clock'}[status] || 'clock';
-    const statusIcon = icon(iconName, 'tool-status status-' + status + (status === 'running' ? ' spin' : ''));
     const name = typeof data?.name === 'string' ? data.name : '';
+    const state = row._tool;
+    const statusIcon = icon(iconName, 'tool-status status-' + status + (status === 'running' ? ' spin' : ''));
+    state.summary.replaceChildren(statusIcon, create('span', name, 'tool-name'), icon('chevron', 'tool-chevron'));
+    state.summary.title = name + ' · ' + labelText;
+    state.summary.setAttribute('aria-label', name + ' · ' + labelText);
     row.dataset.status = status;
-    row.replaceChildren(statusIcon, create('span', name + ' · ' + labelText));
-    row.title = name + ' · ' + labelText;
+    const detail = state.body;
+    detail.replaceChildren();
+    const argsSection = create('section', null, 'tool-section');
+    argsSection.append(create('div', t('arguments'), 'tool-label'));
+    const argsText = formatJson(data?.arguments);
+    if (argsText.trim()) argsSection.append(create('pre', argsText, 'tool-json'));
+    else argsSection.append(create('div', t('noArguments'), 'tool-empty'));
+    detail.append(argsSection);
+    const terminal = ['succeeded','failed','denied','timeout','cancelled'].includes(status);
+    const failed = ['failed','denied','timeout','cancelled'].includes(status);
+    const resultText = formatJson(data?.result);
+    if (terminal || resultText.trim()) {
+      const resultSection = create('section', null, 'tool-section' + (failed ? ' error' : ''));
+      resultSection.append(create('div', t(failed ? 'toolError' : 'result'), 'tool-label'));
+      if (resultText.trim()) resultSection.append(create('pre', resultText, 'tool-json'));
+      else resultSection.append(create('div', t('noResult'), 'tool-empty'));
+      detail.append(resultSection);
+    }
   }
   function interaction(type, data) {
     const panel = el('interaction');
@@ -1683,7 +1723,11 @@
       }
       case 'task': case 'tool': {
         if (!turn.tools.has(data.id)) {
-          const row = create('div', null, 'tool-row');
+          const row = create('details', null, 'tool-row');
+          const summary = create('summary', null, 'tool-summary');
+          const body = create('div', null, 'tool-detail');
+          row.append(summary, body);
+          row._tool = {summary, body};
           turn.tools.set(data.id, row);
           steps.append(row);
         }
