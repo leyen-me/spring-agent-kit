@@ -18,11 +18,7 @@
     <dependencies>
         <dependency>
             <groupId>io.github.springagentkit</groupId>
-            <artifactId>spring-agent-kit-starter</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.ai</groupId>
-            <artifactId>spring-ai-starter-model-openai</artifactId>
+            <artifactId>spring-agent-kit-starter-openai</artifactId>
         </dependency>
     </dependencies>
 

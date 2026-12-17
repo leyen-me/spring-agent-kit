@@ -1,14 +1,18 @@
 package io.github.springagentkit.ui;
 
 import java.io.IOException;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import io.github.springagentkit.core.AgentService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 
-import org.springframework.core.NestedExceptionUtils;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Controller;
@@ -22,6 +26,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 /**
  * Serves the built-in Agent UI page and its streaming chat endpoint.
  */
+@ConditionalOnBean(AgentUiAutoConfiguration.class)
 @Controller
 public class AgentUiController {
 
@@ -29,17 +34,41 @@ public class AgentUiController {
 
 	private static final long SSE_TIMEOUT_MILLIS = 180_000L;
 
+	private final Set<SseEmitter> subscribers = ConcurrentHashMap.newKeySet();
+
+	private volatile boolean shuttingDown;
+
 	private final AgentService agentService;
 
 	private final AgentUiProperties properties;
 
+	private final AgentUserProvider users;
+
+	private final boolean pdf;
+
 	public AgentUiController(AgentService agentService, AgentUiProperties properties) {
+		this(agentService, properties, request -> null, false);
+	}
+
+	AgentUiController(AgentService agentService, AgentUiProperties properties, AgentUserProvider users, boolean pdf) {
+		this.pdf = pdf;
+		this.users = users;
 		this.agentService = agentService;
 		this.properties = properties;
 	}
 
 	@GetMapping({ "${spring-agent-kit.ui.path:/agent}", "${spring-agent-kit.ui.path:/agent}/" })
+	public String index(Model model, HttpServletRequest request, HttpServletResponse response) {
+		users.currentUser(request);
+		response.setHeader("Cache-Control", "no-store");
+		return index(model);
+	}
+
 	public String index(Model model) {
+		model.addAttribute("pdf", pdf);
+		model.addAttribute("logo", properties.getLogo());
+		model.addAttribute("welcome", properties.getWelcome());
+		model.addAttribute("suggestions", properties.getSuggestions());
 		model.addAttribute("title", this.properties.getTitle());
 		model.addAttribute("apiPath", this.properties.getNormalizedPath() + "/api/chat");
 		return "spring-agent-kit/index";
@@ -53,11 +82,17 @@ public class AgentUiController {
 		}
 
 		SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MILLIS);
-		Disposable subscription = this.agentService.stream(message.strip()).subscribe(
+		subscribers.add(emitter);
+		if (shuttingDown) {
+			subscribers.remove(emitter);
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+		emitter.onCompletion(() -> subscribers.remove(emitter));
+		Disposable subscription = Flux.defer(() -> this.agentService.stream(message.strip())).subscribe(
 				chunk -> send(emitter, "delta", chunk),
 				error -> {
-					logger.warn("Agent stream failed: {}", error.getMessage());
-					send(emitter, "error", describe(error));
+					logger.warn("Agent stream failed: {}", error.getClass().getSimpleName());
+					send(emitter, "error", "Agent unavailable. Check model configuration.");
 					emitter.complete();
 				},
 				() -> {
@@ -73,6 +108,12 @@ public class AgentUiController {
 		return emitter;
 	}
 
+	void shutdown() {
+		shuttingDown = true;
+		subscribers.forEach(SseEmitter::complete);
+		subscribers.clear();
+	}
+
 	private static void send(SseEmitter emitter, String event, String data) {
 		try {
 			emitter.send(SseEmitter.event().name(event).data(data));
@@ -83,14 +124,4 @@ public class AgentUiController {
 			emitter.completeWithError(ex);
 		}
 	}
-
-	private static String describe(Throwable error) {
-		Throwable cause = NestedExceptionUtils.getMostSpecificCause(error);
-		String message = (cause != null && cause.getMessage() != null) ? cause.getMessage() : error.toString();
-		if (message.length() > 500) {
-			message = message.substring(0, 500) + "...";
-		}
-		return message;
-	}
-
 }

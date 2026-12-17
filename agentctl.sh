@@ -46,8 +46,14 @@ fi
 info() { printf '==> %s\n' "$*"; }
 err()  { printf '错误: %s\n' "$*" >&2; }
 
-is_running() {
-    [[ -f "$PID_FILE" ]] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null
+running_pid() {
+    [[ -f "$PID_FILE" && ! -L "$PID_FILE" ]] || return 1
+    local number
+    number="$(cat "$PID_FILE")"
+    [[ "$number" =~ ^[1-9][0-9]{0,8}$ ]] && (( number > 1 )) &&
+        kill -0 "$number" 2>/dev/null &&
+        [[ "$(ps -p "$number" -o command=)" == *" -jar $JAR_FILE "* ]] &&
+        printf '%s' "$number"
 }
 
 require_toolchain() {
@@ -78,8 +84,9 @@ build() {
 start() {
     require_toolchain
 
-    if is_running; then
-        info "服务已在运行（PID $(cat "$PID_FILE")）: $URL"
+    local pid
+    if pid="$(running_pid)"; then
+        info "服务已在运行（PID ${pid}）: $URL"
         return 0
     fi
 
@@ -90,6 +97,10 @@ start() {
     fi
 
     mkdir -p "$RUN_DIR"
+    if [[ -L "$PID_FILE" ]]; then
+        err "拒绝写入符号链接: $PID_FILE"
+        exit 1
+    fi
     info "启动服务，端口 ${PORT} ..."
     (
         cd "$DEMO_DIR" || exit 1
@@ -104,7 +115,7 @@ start() {
         if ! kill -0 "$pid" 2>/dev/null; then
             err "服务进程提前退出，最后 30 行日志："
             tail -n 30 "$LOG_FILE" >&2
-            rm -f "$PID_FILE"
+            : > "$PID_FILE"
             exit 1
         fi
         if curl -fsS -o /dev/null --max-time 2 "$URL" 2>/dev/null; then
@@ -121,14 +132,12 @@ start() {
 }
 
 stop() {
-    if ! is_running; then
-        rm -f "$PID_FILE"
+    local pid
+    if ! pid="$(running_pid)"; then
         info "服务未运行"
         return 0
     fi
 
-    local pid
-    pid="$(cat "$PID_FILE")"
     info "停止服务（PID ${pid}）..."
     kill "$pid" 2>/dev/null || true
     for _ in $(seq 1 15); do
@@ -139,20 +148,19 @@ stop() {
         info "进程未在 15 秒内退出，强制结束"
         kill -9 "$pid" 2>/dev/null || true
     fi
-    rm -f "$PID_FILE"
+    : > "$PID_FILE"
     info "已停止"
 }
 
 status() {
-    if is_running; then
-        local pid code
-        pid="$(cat "$PID_FILE")"
+    local pid
+    if pid="$(running_pid)"; then
+        local code
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$URL" 2>/dev/null || true)"
         info "运行中（PID ${pid}）"
         echo "    页面: $URL  (HTTP ${code:-无响应})"
         echo "    日志: $LOG_FILE"
     else
-        rm -f "$PID_FILE"
         info "未运行"
         return 1
     fi
@@ -163,7 +171,7 @@ logs() {
         info "暂无日志文件: $LOG_FILE"
         return 0
     fi
-    info "日志: $LOG_FILE（Ctrl+C 退出查看，不影响服务）"
+    info "日志: ${LOG_FILE}（Ctrl+C 退出查看，不影响服务）"
     tail -n 100 -f "$LOG_FILE"
 }
 

@@ -1,1 +1,2 @@
 io.github.springagentkit.autoconfigure.AgentKitAutoConfiguration
+io.github.springagentkit.autoconfigure.AgentWebAutoConfiguration

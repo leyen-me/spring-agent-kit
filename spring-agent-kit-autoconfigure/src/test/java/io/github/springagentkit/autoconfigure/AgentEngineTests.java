@@ -1,0 +1,303 @@
+package io.github.springagentkit.autoconfigure;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import io.github.springagentkit.core.AgentChannel;
+import io.github.springagentkit.core.AgentEngine;
+import io.github.springagentkit.core.AgentMessage;
+import io.github.springagentkit.core.AgentRun;
+import io.github.springagentkit.core.AgentService;
+import io.github.springagentkit.core.AgentTools;
+import io.github.springagentkit.core.ServiceAgentEngine;
+import io.github.springagentkit.core.SpringAiAgentEngine;
+import org.junit.jupiter.api.Test;
+import reactor.core.publisher.Flux;
+
+import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
+import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.FilteredClassLoader;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+class AgentEngineTests {
+
+	private final ScriptedModel model = new ScriptedModel();
+	private final OrderTools orders = new OrderTools();
+	private final Collector channel = new Collector();
+
+	private final ApplicationContextRunner runner = new ApplicationContextRunner()
+			.withConfiguration(AutoConfigurations.of(AgentKitAutoConfiguration.class))
+			.withBean(ChatModel.class, () -> this.model)
+			.withBean(ChatClient.Builder.class, () -> ChatClient.builder(this.model))
+			.withBean(OrderTools.class, () -> this.orders);
+
+	private ApplicationContextRunner configured() {
+		return this.runner.withPropertyValues("spring-agent-kit.agents[0].id=shop",
+				"spring-agent-kit.agents[0].models[0]=test", "spring-agent-kit.agents[0].tools[0]=order",
+				"spring-agent-kit.agents[1].id=other");
+	}
+
+	private static AgentRun request() {
+		return new AgentRun("shop", "test", "alice", "one", List.of(), "Order?", List.of());
+	}
+
+	@Test
+	void fallbackWithoutChatModelOrVectorStore() {
+		new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(AgentKitAutoConfiguration.class))
+				.withClassLoader(new FilteredClassLoader("org.springframework.ai.vectorstore"))
+				.withBean(AgentService.class, () -> message -> Flux.just("custom"))
+				.run(context -> {
+					AgentEngine engine = context.getBean(AgentEngine.class);
+					assertThat(engine).isInstanceOf(ServiceAgentEngine.class);
+					engine.run(request(), this.channel);
+					assertThat(this.channel.answer).isEqualTo("custom");
+				});
+	}
+
+	@Test
+	void defaultRequiresConfirmationAndPreservesUserIdentity() {
+		configured().run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			assertThat(engine).isInstanceOf(SpringAiAgentEngine.class);
+			assertThat(engine.agents()).hasSize(2);
+			this.model.call("order", "{\"number\":3}");
+			engine.run(request(), this.channel);
+			assertThat(this.channel.events).containsSubsequence("permission", "tool", "tool", "delta", "final");
+			assertThat(this.orders.calls.get()).isEqualTo(1);
+			assertThat(this.channel.answer).isEqualTo("done");
+			List<Message> messages = this.model.prompts.get(1).getInstructions();
+			assertThat(messages.get(messages.size() - 1)).isInstanceOfSatisfying(ToolResponseMessage.class,
+					result -> assertThat(result.getResponses().get(0).responseData()).contains("alice:3"));
+			assertThatThrownBy(() -> engine.run(new AgentRun("shop", "forbidden", "alice", "one",
+					List.of(), "x", List.of()), this.channel)).isInstanceOf(IllegalArgumentException.class);
+		});
+	}
+
+	@Test
+	void denialRemovesToolAndBlocksRepeatedRequests() {
+		configured().run(context -> {
+			this.channel.allow = false;
+			this.model.call("order", "{\"number\":3}");
+			this.model.call("order", "{\"number\":3}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.orders.calls.get()).isZero();
+			assertThat(this.channel.events).containsOnlyOnce("permission");
+			assertThat(this.model.names(1)).doesNotContain("order");
+		});
+	}
+
+	@Test
+	void backgroundToolResultReturnsToModel() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].background-tools[0]=order").run(context -> {
+			this.model.call("order", "{\"number\":4}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.events).containsSubsequence("task", "task", "final");
+			assertThat(this.model.prompts).anyMatch(prompt -> prompt.getContents().contains("alice:4"));
+		});
+	}
+
+	@Test
+	void builtInInteractionsAndDelegate() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].delegates[0]=other").run(context -> {
+			this.model.call("todo_write", "{\"text\":\"- [ ] review\"}");
+			this.model.call("ask_question", "{\"question\":\"What?\"}");
+			this.model.call("spawn_agent", "{\"agentId\":\"other\",\"task\":\"review\"}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.events).containsSubsequence("plan", "question", "final");
+			assertThat(this.model.prompts.get(3).getUserMessage().getText()).isEqualTo("review");
+			assertThat(this.model.names(3)).doesNotContain("spawn_agent", "order");
+		});
+	}
+
+	@Test
+	void preservesPrefixAcrossFiveTurnsWithoutExposingUnlistedTools() {
+		this.runner.withClassLoader(new FilteredClassLoader("org.springframework.ai.vectorstore")).run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			List<AgentMessage> history = new ArrayList<>();
+			String prefix = "";
+			for (int i = 0; i < 5; i++) {
+				String question = "question " + i;
+				engine.run(new AgentRun("default", null, "alice", "one", history, question, List.of()), this.channel);
+				String contents = this.model.prompts.get(i).getContents();
+				assertThat(contents).startsWith(prefix);
+				assertThat(this.model.names(i)).doesNotContain("order");
+				assertThat(this.model.names(i)).isEqualTo(this.model.names(0));
+				prefix = contents;
+				history.add(new AgentMessage("user", question));
+				history.add(new AgentMessage("assistant", this.channel.answer));
+			}
+		});
+	}
+
+	@Test
+	void compactsHistoryWithoutLosingLatestRequest() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].context-chars=4096").run(context -> {
+			var history = List.of(new AgentMessage("user", "x".repeat(5000)), new AgentMessage("assistant", "recent"));
+			context.getBean(AgentEngine.class).run(new AgentRun("shop", null, "alice", "one", history,
+					"latest", List.of()), this.channel);
+			assertThat(this.channel.events).contains("compaction");
+			assertThat(this.model.prompts.get(0).getContents()).contains("recent", "latest").hasSizeLessThan(4096);
+		});
+	}
+
+	@Test
+	void skillsLoadOnlyEnabledInstructionsAndTextReferences() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].skills[0]=example").run(context -> {
+			this.model.call("load_skill", "{\"name\":\"example\"}");
+			this.model.call("load_skill", "{\"name\":\"example\",\"reference\":\"references/orders.md\"}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.model.prompts.get(0).getContents()).contains("Test-only instructions")
+					.doesNotContain("approved order workflow");
+			assertThat(this.model.prompts.get(1).getInstructions().toString()).contains("approved order workflow");
+			assertThat(this.model.prompts.get(2).getInstructions().toString()).contains("Check ownership");
+		});
+	}
+
+	@Test
+	void privateKnowledgeRejectsDocumentsReturnedByNonFilteringStores() {
+		var store = mock(VectorStore.class);
+		when(store.similaritySearch(any(SearchRequest.class))).thenReturn(List.of(
+				new Document("private", Map.of("userId", "bob")), new Document("mine", Map.of("userId", "alice")),
+				new Document("missing")));
+		this.runner.withBean(VectorStore.class, () -> store)
+				.withPropertyValues("spring-agent-kit.agents[0].id=shop", "spring-agent-kit.agents[0].models[0]=test",
+						"spring-agent-kit.agents[0].tools[0]=knowledge_search")
+				.run(context -> {
+					this.model.call("knowledge_search", "{\"query\":\"sales\"}");
+					context.getBean(AgentEngine.class).run(request(), this.channel);
+					var messages = this.model.prompts.get(1).getInstructions();
+					var result = (ToolResponseMessage) messages.get(messages.size() - 1);
+					assertThat(result.getResponses().get(0).responseData()).contains("mine").doesNotContain("private", "missing");
+				});
+	}
+
+	@Test
+	void invalidArgumentsCannotReachConfirmationOrBusinessCode() {
+		configured().run(context -> {
+			this.model.call("order", "{\"number\":1,\"number\":2}");
+			this.model.call("order", "{\"number\":1}{}");
+			this.model.call("order", "[]");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.orders.calls.get()).isZero();
+			assertThat(this.channel.events).doesNotContain("permission");
+		});
+	}
+
+	@Test
+	void lastStepDoesNotStartAnUnreviewableBusinessOperation() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].max-steps=1").run(context -> {
+			this.model.call("order", "{\"number\":3}");
+			var engine = context.getBean(AgentEngine.class);
+			assertThatThrownBy(() -> engine.run(request(), this.channel)).isInstanceOf(IllegalStateException.class);
+			assertThat(this.orders.calls.get()).isZero();
+		});
+	}
+
+	@Test
+	void timeoutInterruptsWorkerAndPreventsDuplicateExecution() {
+		configured().withPropertyValues("spring-agent-kit.agents[0].tool-timeout-seconds=1").run(context -> {
+			this.model.call("order", "{\"number\":-1}");
+			this.model.call("order", "{\"number\":-1}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.orders.stopped.await(2, TimeUnit.SECONDS)).isTrue();
+			assertThat(this.orders.calls.get()).isOne();
+			assertThat(this.model.names(1)).doesNotContain("order");
+		});
+	}
+
+	@AgentTools
+	static class OrderTools {
+		final AtomicInteger calls = new AtomicInteger();
+		final CountDownLatch stopped = new CountDownLatch(1);
+
+		@Tool(description = "Read an order")
+		public String order(int number, ToolContext context) throws InterruptedException {
+			this.calls.incrementAndGet();
+			if (number < 0) {
+				try {
+					new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+				}
+				finally {
+					this.stopped.countDown();
+				}
+			}
+			return context.getContext().get("userId") + ":" + number;
+		}
+	}
+
+	static class ScriptedModel implements ChatModel {
+		final List<Prompt> prompts = new ArrayList<>();
+		final List<AssistantMessage> calls = new ArrayList<>();
+
+		void call(String name, String args) {
+			var call = new AssistantMessage.ToolCall("id" + this.calls.size(), "function", name, args);
+			this.calls.add(AssistantMessage.builder().toolCalls(List.of(call)).build());
+		}
+
+		List<String> names(int index) {
+			var options = (ToolCallingChatOptions) this.prompts.get(index).getOptions();
+			return options.getToolCallbacks().stream().map(tool -> tool.getToolDefinition().name()).toList();
+		}
+
+		@Override
+		public ChatResponse call(Prompt prompt) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
+		public Flux<ChatResponse> stream(Prompt prompt) {
+			this.prompts.add(prompt);
+			AssistantMessage output = this.calls.isEmpty() ? new AssistantMessage("done") : this.calls.remove(0);
+			return Flux.just(new ChatResponse(List.of(new Generation(output))));
+		}
+	}
+
+	static class Collector implements AgentChannel {
+		final List<String> events = new ArrayList<>();
+		boolean allow = true;
+		String answer;
+
+		@Override
+		public void emit(String type, Map<String, Object> data) {
+			this.events.add(type);
+			if ("final".equals(type)) {
+				this.answer = (String) data.get("text");
+			}
+		}
+
+		@Override
+		public String ask(String type, Map<String, Object> data) {
+			this.events.add(type);
+			return this.allow ? "allow" : "deny";
+		}
+
+		@Override
+		public boolean cancelled() {
+			return false;
+		}
+	}
+
+}

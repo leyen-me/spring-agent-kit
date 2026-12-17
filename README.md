@@ -4,11 +4,11 @@
 
 Spring Agent Kit 不是又一个模型调用封装，而是一套面向 Spring 开发者的 Agent 套件：加个依赖、写几行配置，就能在已有的 Spring Boot 项目里跑起一个能用的 Agent，并且自带对话页面（跟随应用的端口、上下文路径和登录态，不需要另起服务，也不需要单独写前端）。
 
-当前为 `0.1.0-SNAPSHOT`，是最小可运行骨架。
+当前为 `0.1.0-SNAPSHOT`。首次使用请先在仓库根目录运行 `mvn install` 安装到本地 Maven 仓库。首版面向单实例 Spring MVC 应用。[设计和验收标准](SPEC.md)
 
 ## 特性
 
-- **一个依赖**：只需引入 `spring-agent-kit-starter`，自动装配 Agent 运行时与 UI
+- **一个依赖**：只需引入 `spring-agent-kit-starter-openai`，自动装配 Agent 运行时与 UI
 - **基于 Spring AI 2.1**：任何 Spring AI 支持的模型（OpenAI 兼容接口、DeepSeek、OpenRouter、通义千问兼容模式、Ollama、vLLM…）直接可用
 - **内置对话 UI**：Thymeleaf 模板 + 原生 JS，全部打在 jar 里，**无需 Node、无需前端构建**；SSE 流式输出
 - **一切可覆盖**：提供自己的 `AgentService` Bean 即可接管 Agent 行为；同名模板/静态资源放进自己的项目即可替换页面
@@ -28,16 +28,12 @@ Spring Agent Kit 不是又一个模型调用封装，而是一套面向 Spring �
 ```xml
 <dependency>
     <groupId>io.github.springagentkit</groupId>
-    <artifactId>spring-agent-kit-starter</artifactId>
+    <artifactId>spring-agent-kit-starter-openai</artifactId>
     <version>0.1.0-SNAPSHOT</version>
 </dependency>
-
-<!-- 选一个 Spring AI 的模型 starter，这里以 OpenAI 兼容接口为例 -->
-<dependency>
-    <groupId>org.springframework.ai</groupId>
-    <artifactId>spring-ai-starter-model-openai</artifactId>
-</dependency>
 ```
+
+若应用已配置 Spring AI 模型，请将上面的依赖换成 `spring-agent-kit-starter`，沿用宿主模型配置。
 
 ### 2. 配置模型
 
@@ -74,7 +70,8 @@ spring-agent-kit
 ├── spring-agent-kit-core            Agent 运行时抽象（AgentService）与默认 Spring AI 实现
 ├── spring-agent-kit-autoconfigure   Spring Boot 自动配置、配置属性
 ├── spring-agent-kit-ui              Thymeleaf 模板 + 静态资源 + UI 控制器（打成一个 jar）
-├── spring-agent-kit-starter         唯一需要引入的空壳 starter
+├── spring-agent-kit-starter         通用 starter，复用宿主的模型提供商
+├── spring-agent-kit-starter-openai  含 OpenAI 兼容模型支持的 starter
 └── samples/spring-agent-kit-demo    最小可运行示例
 ```
 
@@ -91,17 +88,19 @@ spring-agent-kit
 ## 本地运行 Demo
 
 ```bash
-# 1. 安装所有模块到本地仓库
-mvn -DskipTests install
+# 1. 运行测试并打包
+mvn verify
 
 # 2. 启动 Demo（换成你自己的模型配置）
 OPENAI_API_KEY=sk-xxx \
 OPENAI_BASE_URL=https://api.openai.com \
 OPENAI_MODEL=gpt-4o-mini \
-mvn -pl samples/spring-agent-kit-demo spring-boot:run
+./agentctl.sh start
 ```
 
 打开 <http://localhost:8080/agent>。如果不配置真实 API Key 页面也能打开，发送消息时会在对话里看到错误提示。
+
+无需密钥即可体验交互流程。在 Demo 尚未启动时运行 `SPRING_PROFILES_ACTIVE=offline ./agentctl.sh start`，在对话框输入 `/demo`。选择报告周期，再允许或拒绝模拟工具。执行过程默认展开，完成后自动折叠，手动选择优先。离线模式只演示交互，报告里的数字是样例。
 
 ## 服务管理脚本（agentctl.sh）
 
@@ -148,14 +147,105 @@ AgentService agentService(MyDeps deps) {
 | `GET` | `/agent` | 内置对话页面 |
 | `POST` | `/agent/api/chat` | 请求体 `{"message": "..."}`，返回 `text/event-stream`；事件：`delta`（内容分片）、`error`（错误信息）、`done`（结束） |
 
-## Roadmap
+### 会话 API
 
-- [ ] 多轮会话记忆（可插拔存储：内存 / JDBC / Redis）
-- [ ] 工具调用过程可视化、人工审批卡片
-- [ ] 多 Agent 编排与工作流
-- [ ] MCP 工具接入
-- [ ] 基于 Micrometer / OpenTelemetry 的可观测
-- [ ] 单元测试、CI、英文文档、发布到 Maven Central
+新页面通过 `/agent/api` 下的接口管理会话。修改 UI 路径时一起修改前缀。请求使用同一登录态并遵守宿主 CSRF 策略。
+
+| 方法 | 相对路径 | 用途 |
+| --- | --- | --- |
+| GET | `/agents` | Agent 和可选模型 |
+| GET | `/sessions?offset=0&limit=100&q=` | 分页搜索会话 |
+| POST | `/sessions` | 用 `agentId` 和 `title` 创建会话 |
+| GET | `/sessions/{id}` | 获取会话当前状态 |
+| PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived` |
+| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`attachments` |
+| GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
+| POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
+| POST | `/sessions/{id}/cancel`、`/pause`、`/resume`、`/retry` | 在指定会话执行操作 |
+| POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
+| GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
+
+每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
+
+暂停在执行检查点生效，已发出的业务操作仍可能完成。取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件。导入最多 1000 轮、500 万字符。
+
+### 存储和身份
+
+默认在进程工作目录创建 `spring-agent-kit.db`，Demo 使用 `samples/spring-agent-kit-demo/`。容器部署请挂载持久卷，限制访问权限并定期备份。历史中可能包含业务敏感信息。建表脚本位于 UI 模块的 `spring-agent-kit/sql/V1__sessions.sql`。升级前备份数据库，回滚时使用匹配版本的备份。
+
+登录用户使用宿主的 Servlet Principal。匿名用户依赖有效期为 30 天的 HttpOnly Cookie，清除或过期后无法通过原身份访问历史。需要跨租户隔离时提供 `AgentUserProvider` Bean，返回由可信租户和用户身份构成的稳定唯一标识。请在宿主侧保护页面和 API，限制匿名访问、上传大小和模型用量。
+
+使用独立数据库时，在宿主引入对应 JDBC 驱动并显式配置以下属性。Kit 不自动使用 `spring.datasource`，也不提供多副本执行协调。
+
+```yaml
+spring-agent-kit:
+  storage:
+    url: ${SPRINGAGENTKIT_STORAGE_URL}
+    username: ${SPRINGAGENTKIT_STORAGE_USERNAME}
+    password: ${SPRINGAGENTKIT_STORAGE_PASSWORD}
+```
+
+### 定义 Agent 和工具
+
+在宿主的 Spring Bean 上添加 `@AgentTools`，使用 Spring AI 的 `@Tool` 标记业务方法。也可以使用 Spring AI 的 `ToolCallback` 和 `ToolCallbackProvider`。在 Agent 的 `tools` 中显式选择工具名。宿主仍需校验当前用户是否可以访问对应业务资源。
+
+```yaml
+spring-agent-kit:
+  agents:
+    - id: sales
+      name: 销售助手
+      system-prompt: "仅在用户询问订单时查询订单。"
+      tools: [queryOrder]
+      permissions:
+        queryOrder: ASK
+      max-steps: 12
+    - id: writer
+      name: 写作助手
+      system-prompt: "帮助用户撰写和修改文稿。"
+```
+
+上例需要宿主注册名为 `queryOrder` 的工具。也可声明由 `AgentDefinition.of(id, name, systemPrompt, tools)` 创建的 Bean。需要动态控制时实现 `ToolPolicy`。策略包括允许（ALLOW）、询问（ASK）和拒绝（DENY）。即使经过用户确认，写操作也需由业务服务鉴权并保证幂等。
+
+| Agent 配置 | 默认值 | 用途 |
+| --- | --- | --- |
+| `models` | 空 | 可选模型名列表，未指定时使用宿主模型 |
+| `delegates` | 空 | 可调用的子 Agent ID |
+| `background-tools` | 空 | 在本轮中异步执行的工具，须同时列入 `tools` |
+| `skills` | 空 | 可加载的 Skill 名称 |
+| `max-steps` | 24 | 单轮最大执行步数 |
+| `max-tokens` | 128000 | 单轮累计 Token 预算 |
+| `context-chars` | 96000 | 上下文字符预算 |
+| `timeout-seconds` | 600 | 单轮时间限制 |
+| `tool-timeout-seconds` | 60 | 工具时间限制 |
+
+### 扩展能力
+
+- 默认工具包括 `ask_question`、`todo_write` 和 `current_time`。配置 `delegates` 后可通过 `spawn_agent` 分派独立任务。后台任务随本轮结束，可通过 `task_status`、`task_wait` 和 `task_cancel` 管理。
+- 将指令放到 `src/main/resources/skills/sales-analysis/SKILL.md`，在 Agent 上设置 `skills: [sales-analysis]`。也可设置 `spring-agent-kit.skills-directory` 指向受信任的外部根目录。按目录名选择，`load_skill` 按需读取正文，不执行脚本。
+- MCP 连接由宿主的 Spring AI 客户端配置。将客户端提供的 `ToolCallbackProvider` 注册为 Bean，再把允许使用的回调名称加入 `tools`。
+- 宿主提供可唯一确定的 Spring AI `VectorStore` 后，将 `knowledge_search` 加入 `tools`。默认按文档元数据 `userId` 过滤，只有公开共享语料才应开启 `spring-agent-kit.shared-knowledge=true`。多租户应用需确保用户标识包含租户范围。
+- 宿主注册 `WebSearchProvider` Bean 后可选择 `web_search`。使用 `web_fetch` 前须在 `spring-agent-kit.web.allowed-origins` 中配置受信任的 HTTPS 来源，例如 `[https://docs.example.org]`。只允许精确匹配的来源，不跟随重定向，最多读取 256 KiB UTF-8 文本。两个工具都需要在 `tools` 中显式选择。
+- 工具可从 Spring AI `ToolContext` 中取得 `userId`、`sessionId`、`agentId` 和 `attachments`。后台执行时不要依赖 HTTP 请求线程上的登录上下文。
+- 上传使用 `{name, mimeType, data}`，其中 `data` 为 Base64。每条消息最多 4 个附件，共 5 MiB，支持 UTF-8 文本、Markdown、CSV、JSON 及 PNG、JPEG、WebP。图片需要模型支持视觉输入。附件仅用于普通排队消息。
+- 宿主注册 `io.github.springagentkit.ui.DocumentParser` Bean 后可上传 PDF。由宿主实现 `parsePdf`，限制解析时间、内存和页数，提取的文本进入当前轮上下文。
+
+自定义 `AgentService` 会走兼容路径，只接收当前轮文本。需要历史、附件和交互事件时，实现 `AgentEngine`。内置运行时按最近 100 个成功轮次的问答文本构造上下文，超出字符预算时截取早期消息片段。附件和工具协议不会逐字重放到后续轮次。模型供应商决定实际缓存命中情况。子 Agent 支持一层委派，共用主轮次预算。
+
+### 页面嵌入
+
+在同源页面引入以下脚本显示悬浮入口。指定 `data-target="#assistant"` 可将页面嵌入已有容器，容器需设置高度。应用有上下文路径时，脚本地址和页面地址都要加此前缀。宿主的响应头需允许同源 iframe。
+
+```html
+<script src="/spring-agent-kit/widget.js" data-path="/agent" defer></script>
+```
+
+通过 `spring-agent-kit.ui.logo`、`welcome`、`suggestions` 分别配置图标路径、欢迎语和推荐问题列表。
+
+## 开发验证
+
+- `mvn verify` 运行 Java 测试并构建所有模块。测试使用本地模拟服务与隔离的 SQLite 数据库，无需模型密钥。
+- `python3 spring-agent-kit-ui/src/test/browser/verify.py` 用本机 Chrome 或 Chromium 检查桌面和手机布局。可用 `CHROME_BIN` 指定可执行文件。该测试使用模拟的 HTTP 与 SSE 响应。Python 和 Chrome 仅用于开发验证。
+- `bash -n agentctl.sh` 和 `git diff --check` 分别检查服务脚本语法和补丁空白字符。
 
 ## 许可证
 

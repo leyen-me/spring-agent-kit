@@ -36,3 +36,5 @@ build/
 .env
 *.log
 .run/
+
+spring-agent-kit.db*

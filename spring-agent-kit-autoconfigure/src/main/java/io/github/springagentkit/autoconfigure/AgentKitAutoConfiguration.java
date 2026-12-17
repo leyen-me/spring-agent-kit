@@ -1,10 +1,23 @@
 package io.github.springagentkit.autoconfigure;
 
+import java.io.IOException;
+
+import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentService;
+import io.github.springagentkit.core.ServiceAgentEngine;
+import io.github.springagentkit.core.SpringAiAgentEngine;
+import io.github.springagentkit.core.ToolPolicy;
 import io.github.springagentkit.core.SpringAiAgentService;
 import io.github.springagentkit.core.UnavailableAgentService;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnSingleCandidate;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -43,6 +56,31 @@ public class AgentKitAutoConfiguration {
 		return new UnavailableAgentService(
 				"No Spring AI ChatModel is configured. Add a Spring AI model starter "
 						+ "(for example spring-ai-starter-model-openai) and configure its API key.");
+	}
+
+	@Bean
+	@ConditionalOnMissingBean(AgentEngine.class)
+	public AgentEngine agentEngine(AgentService service, ObjectProvider<ChatModel> models,
+			ObjectProvider<ToolPolicy> policy, ApplicationContext context, AgentKitProperties properties) throws IOException {
+		if (!(service instanceof SpringAiAgentService) || models.getIfUnique() == null) {
+			return new ServiceAgentEngine(service);
+		}
+		var catalog = new AgentCatalog(context, properties);
+		var agents = catalog.definitions();
+		return new SpringAiAgentEngine(models.getIfUnique(), agents, catalog.tools(agents), catalog.skills(agents),
+				policy.getIfAvailable());
+	}
+
+	@Configuration(proxyBeanMethods = false)
+	@ConditionalOnClass(VectorStore.class)
+	static class KnowledgeConfiguration {
+
+		@Bean
+		@ConditionalOnSingleCandidate(VectorStore.class)
+		KnowledgeTools knowledgeTools(VectorStore store, AgentKitProperties properties) {
+			return new KnowledgeTools(store, properties.isSharedKnowledge());
+		}
+
 	}
 
 }

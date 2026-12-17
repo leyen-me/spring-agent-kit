@@ -1,5 +1,7 @@
 package io.github.springagentkit.ui;
 
+import java.util.List;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -24,6 +26,36 @@ public class AgentUiProperties {
 	 */
 	private String title = "Spring Agent Kit";
 
+	private String logo = "";
+
+	private String welcome = "";
+
+	private List<String> suggestions = List.of();
+
+	public String getLogo() {
+		return logo;
+	}
+
+	public void setLogo(String logo) {
+		this.logo = logo;
+	}
+
+	public String getWelcome() {
+		return welcome;
+	}
+
+	public void setWelcome(String welcome) {
+		this.welcome = welcome;
+	}
+
+	public List<String> getSuggestions() {
+		return suggestions;
+	}
+
+	public void setSuggestions(List<String> suggestions) {
+		this.suggestions = List.copyOf(suggestions);
+	}
+
 	public boolean isEnabled() {
 		return this.enabled;
 	}
@@ -37,6 +69,9 @@ public class AgentUiProperties {
 	}
 
 	public void setPath(String path) {
+		if (path == null || path.length() > 256 || !path.matches("(/[a-zA-Z0-9_-]+)+")) {
+			throw new IllegalArgumentException("spring-agent-kit.ui.path must be a path such as /agent or /api/assistant");
+		}
 		this.path = path;
 	}
 

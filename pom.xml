@@ -32,6 +32,7 @@
         <module>spring-agent-kit-autoconfigure</module>
         <module>spring-agent-kit-ui</module>
         <module>spring-agent-kit-starter</module>
+        <module>spring-agent-kit-starter-openai</module>
         <module>samples/spring-agent-kit-demo</module>
     </modules>
 
@@ -70,6 +71,11 @@
             <dependency>
                 <groupId>io.github.springagentkit</groupId>
                 <artifactId>spring-agent-kit-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.springagentkit</groupId>
+                <artifactId>spring-agent-kit-starter-openai</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

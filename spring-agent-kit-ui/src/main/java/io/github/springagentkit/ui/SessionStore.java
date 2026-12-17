@@ -1,0 +1,221 @@
+package io.github.springagentkit.ui;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.databind.json.JsonMapper;
+
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
+final class SessionStore implements AutoCloseable {
+
+	record Session(String id, String title, String agentId, String status, long updatedAt, boolean pinned,
+			boolean archived) {}
+
+	record Event(long id, String type, String turnId, Map<String, Object> data) {}
+
+	record Turn(String id, String sessionId, String state, SessionInput input, String result) {}
+
+	private static final Logger log = LoggerFactory.getLogger(SessionStore.class);
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+
+	private final AgentStorageProperties properties;
+
+	private Connection connection;
+
+	SessionStore(AgentStorageProperties properties) throws IOException {
+		this.properties = properties;
+		String ddl = new ClassPathResource("spring-agent-kit/sql/V1__sessions.sql")
+				.getContentAsString(StandardCharsets.UTF_8);
+		if (properties.url().startsWith("jdbc:mysql:")) {
+			ddl = ddl.replace(" TEXT ", " LONGTEXT ");
+		}
+		String schema = ddl;
+		try {
+			transaction(db -> {
+				for (String statement : schema.split(";")) {
+					if (!statement.isBlank()) {
+						db.update(statement);
+					}
+				}
+				for (Turn t : db.query("SELECT * FROM sak_turns WHERE state IN ('queued','running') ORDER BY session_id,seq", Db::turn)) {
+					if ("queued".equals(t.state())) {
+						db.emit(t, "user", Map.of("text", t.input().message()));
+					}
+					db.finish(t, "error", "Server restarted. Retry the request.");
+				}
+				return null;
+			});
+		}
+		catch (RuntimeException ex) {
+			close();
+			throw ex;
+		}
+	}
+
+	interface Action<T> {
+		T execute(Db db) throws SQLException;
+	}
+
+	interface Row<T> {
+		T read(ResultSet rs) throws SQLException;
+	}
+
+	synchronized <T> T transaction(Action<T> action) {
+		try {
+			if (connection == null || connection.isClosed() || !connection.isValid(2)) {
+				close();
+				connection = DriverManager.getConnection(properties.url(), properties.username(), properties.password());
+				if (properties.url().startsWith("jdbc:sqlite:")) {
+					try (var statement = connection.createStatement()) {
+						statement.execute("PRAGMA journal_mode=WAL");
+						statement.execute("PRAGMA foreign_keys=ON");
+					}
+				}
+				connection.setAutoCommit(false);
+			}
+			try {
+				T result = action.execute(new Db(connection));
+				connection.commit();
+				return result;
+			}
+			catch (SQLException | RuntimeException ex) {
+				connection.rollback();
+				throw ex;
+			}
+		}
+		catch (SQLException ex) {
+			close();
+			log.error("Agent storage operation failed (SQL state {}, code {})", ex.getSQLState(), ex.getErrorCode());
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Agent storage unavailable");
+		}
+	}
+
+	@Override
+	public synchronized void close() {
+		if (connection != null) {
+			try {
+				connection.close();
+			}
+			catch (SQLException ex) {
+				log.warn("Agent storage close failed (SQL state {})", ex.getSQLState());
+			}
+			connection = null;
+		}
+	}
+
+	record Db(Connection connection) {
+
+		private PreparedStatement prepare(String sql, Object... args) throws SQLException {
+			PreparedStatement stmt = connection.prepareStatement(sql);
+			try {
+				for (int i = 0; i < args.length; i++) {
+					stmt.setObject(i + 1, args[i]);
+				}
+				return stmt;
+			}
+			catch (SQLException ex) {
+				stmt.close();
+				throw ex;
+			}
+		}
+
+		void update(String sql, Object... args) throws SQLException {
+			try (var stmt = prepare(sql, args)) {
+				stmt.executeUpdate();
+			}
+		}
+
+		<T> List<T> query(String sql, Row<T> row, Object... args) throws SQLException {
+			try (var stmt = prepare(sql, args); var rs = stmt.executeQuery()) {
+				List<T> rows = new ArrayList<>();
+				while (rs.next()) {
+					rows.add(row.read(rs));
+				}
+				return rows;
+			}
+		}
+
+		static Session session(ResultSet rs) throws SQLException {
+			return new Session(rs.getString("id"), rs.getString("title"), rs.getString("agent_id"),
+					rs.getString("status"), rs.getLong("updated_at"), rs.getBoolean("pinned"), rs.getBoolean("archived"));
+		}
+
+		static Turn turn(ResultSet rs) throws SQLException {
+			return new Turn(rs.getString("id"), rs.getString("session_id"), rs.getString("state"),
+					JSON.readValue(rs.getString("payload"), SessionInput.class), rs.getString("result"));
+		}
+
+		static String ownerKey(String owner) {
+			try {
+				return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(owner.getBytes(StandardCharsets.UTF_8)));
+			}
+			catch (NoSuchAlgorithmException ex) {
+				throw new IllegalStateException(ex);
+			}
+		}
+
+		Session owned(String owner, String id) throws SQLException {
+			return query("SELECT * FROM sak_sessions WHERE owner_id=? AND id=?", Db::session, ownerKey(owner), id)
+					.stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		}
+
+		Session create(String owner, String title, String agent) throws SQLException {
+			String id = UUID.randomUUID().toString();
+			update("INSERT INTO sak_sessions(id,owner_id,title,agent_id,updated_at) VALUES(?,?,?,?,?)",
+					id, ownerKey(owner), title, agent, System.currentTimeMillis());
+			return owned(owner, id);
+		}
+
+		void status(String id, String status) throws SQLException {
+			update("UPDATE sak_sessions SET status=?, updated_at=? WHERE id=?", status, System.currentTimeMillis(), id);
+		}
+
+		void emit(Turn turn, String type, Map<String, Object> data) throws SQLException {
+			String id = turn.sessionId();
+			long seq = query("SELECT event_no FROM sak_sessions WHERE id=?", rs -> rs.getLong(1), id).get(0) + 1;
+			update("INSERT INTO sak_events(session_id,seq,payload) VALUES(?,?,?)", id, seq,
+					JSON.writeValueAsString(new Event(seq, type, turn.id(), data)));
+			update("UPDATE sak_sessions SET event_no=?, updated_at=? WHERE id=?", seq, System.currentTimeMillis(), id);
+		}
+
+		List<Event> events(String id, long after) throws SQLException {
+			return query("SELECT payload FROM sak_events WHERE session_id=? AND seq>? ORDER BY seq LIMIT 128",
+					rs -> JSON.readValue(rs.getString(1), Event.class), id, after);
+		}
+
+		Turn insert(Session session, SessionInput input) throws SQLException {
+			Turn turn = new Turn(UUID.randomUUID().toString(), session.id(), "queued", input, "");
+			update("""
+					INSERT INTO sak_turns(id,session_id,client_id,seq,payload,prompt)
+					SELECT ?,id,?,event_no,?,? FROM sak_sessions WHERE id=?
+					""", turn.id(), input.clientMessageId(), JSON.writeValueAsString(input), input.message(), session.id());
+			emit(turn, "queued", Map.of("text", input.message()));
+			return turn;
+		}
+
+		void finish(Turn turn, String type, String text) throws SQLException {
+			update("UPDATE sak_turns SET state=?,result=? WHERE id=?", type, text, turn.id());
+			emit(turn, type, Map.of("text", "cancelled".equals(type) ? "" : text));
+			status(turn.sessionId(), "error".equals(type) ? "error" : "idle");
+		}
+	}
+
+}
