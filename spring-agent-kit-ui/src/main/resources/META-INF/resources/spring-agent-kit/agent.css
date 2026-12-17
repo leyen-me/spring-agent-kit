@@ -240,7 +240,7 @@ main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600;
   main { overflow:auto }
   #sak-messages { min-height:80px }
 }
-@media (hover:none) {
+@media (hover:none) and (pointer:coarse) {
   .code-copy,.message-actions .msg-action { opacity:1; pointer-events:auto }
 }
 @media (prefers-reduced-motion:no-preference) {
