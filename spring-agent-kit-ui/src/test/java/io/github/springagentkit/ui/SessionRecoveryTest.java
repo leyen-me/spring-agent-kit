@@ -4,16 +4,28 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import io.github.springagentkit.core.AgentAttachment;
 import io.github.springagentkit.core.AgentChannel;
+import io.github.springagentkit.core.AgentDefinition;
 import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.AgentRun;
+import io.github.springagentkit.core.SpringAiAgentEngine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import reactor.core.publisher.Flux;
+
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.chat.prompt.ChatOptions;
+import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -75,6 +87,46 @@ class SessionRecoveryTest {
 			var turns = store.transaction(db -> db.query("SELECT prompt,result FROM sak_turns WHERE state='done'",
 					rs -> List.of(rs.getString(1), rs.getString(2))));
 			assertThat(turns).containsExactly(List.of("first\nsecond\nthird", "text/plain:extracted:second:third"));
+		}
+	}
+
+	@Test
+	void defaultAgentPersistsAndRunsHostDefaultModel() throws Exception {
+		var prompts = new CopyOnWriteArrayList<Prompt>();
+		var model = new ChatModel() {
+			@Override
+			public ChatOptions getOptions() {
+				return ToolCallingChatOptions.builder().model("deepseek-flash").build();
+			}
+
+			@Override
+			public ChatResponse call(Prompt prompt) {
+				throw new UnsupportedOperationException();
+			}
+
+			@Override
+			public Flux<ChatResponse> stream(Prompt prompt) {
+				prompts.add(prompt);
+				return Flux.just(new ChatResponse(List.of(new Generation(new AssistantMessage("hello")))));
+			}
+		};
+		var definition = AgentDefinition.of("default", "Assistant", null, List.of());
+		try (var engine = new SpringAiAgentEngine(model, List.of(definition), Map.of(), Map.of(), null);
+				var store = new SessionStore(new AgentStorageProperties("jdbc:sqlite::memory:", null, null));
+				var runtime = new SessionRuntime(engine, store, null)) {
+			String id = store.transaction(db -> db.create("u", "demo", "default")).id();
+			runtime.submit("u", id, new SessionInput("first", null, null, null, null));
+			await().untilAsserted(() -> {
+				List<String> turns = store.transaction(db -> db.query(
+						"SELECT result FROM sak_turns WHERE state='done'", rs -> rs.getString(1)));
+				assertThat(turns).containsExactly("hello");
+			});
+			SessionStore.Session session = store.transaction(db -> db.owned("u", id));
+			assertThat(session.model()).isEqualTo("deepseek-flash");
+			assertThat(session.status()).isEqualTo("idle");
+			assertThat(prompts).hasSize(1);
+			assertThat(((ToolCallingChatOptions) prompts.get(0).getOptions()).getModel())
+					.isEqualTo("deepseek-flash");
 		}
 	}
 

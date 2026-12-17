@@ -7,7 +7,9 @@ CREATE TABLE IF NOT EXISTS sak_sessions (
     updated_at BIGINT NOT NULL,
     event_no BIGINT NOT NULL DEFAULT 0,
     pinned BOOLEAN NOT NULL DEFAULT FALSE,
-    archived BOOLEAN NOT NULL DEFAULT FALSE
+    archived BOOLEAN NOT NULL DEFAULT FALSE,
+    model VARCHAR(128) NOT NULL DEFAULT '',
+    reasoning_level VARCHAR(32) NOT NULL DEFAULT 'none'
 );
 
 CREATE TABLE IF NOT EXISTS sak_turns (
@@ -28,4 +30,9 @@ CREATE TABLE IF NOT EXISTS sak_events (
     seq BIGINT NOT NULL,
     payload TEXT NOT NULL,
     PRIMARY KEY(session_id,seq)
+);
+
+CREATE TABLE IF NOT EXISTS sak_preferences (
+    owner_id VARCHAR(64) PRIMARY KEY,
+    reasoning_level VARCHAR(32) NOT NULL
 );

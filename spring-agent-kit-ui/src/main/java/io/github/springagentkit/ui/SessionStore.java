@@ -6,13 +6,17 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -26,7 +30,7 @@ import org.springframework.web.server.ResponseStatusException;
 final class SessionStore implements AutoCloseable {
 
 	record Session(String id, String title, String agentId, String status, long updatedAt, boolean pinned,
-			boolean archived) {}
+			boolean archived, String model, String reasoningLevel) {}
 
 	record Event(long id, String type, String turnId, Map<String, Object> data) {}
 
@@ -55,6 +59,7 @@ final class SessionStore implements AutoCloseable {
 						db.update(statement);
 					}
 				}
+				migrateSessions(db);
 				for (Turn t : db.query("SELECT * FROM sak_turns WHERE state IN ('queued','running') ORDER BY session_id,seq", Db::turn)) {
 					if ("queued".equals(t.state())) {
 						db.emit(t, "user", Map.of("text", t.input().message()));
@@ -67,6 +72,41 @@ final class SessionStore implements AutoCloseable {
 		catch (RuntimeException ex) {
 			close();
 			throw ex;
+		}
+	}
+
+	private static void migrateSessions(Db db) throws SQLException {
+		Connection connection = db.connection();
+		DatabaseMetaData metadata = connection.getMetaData();
+		Set<String> columns = new HashSet<>();
+		String catalog = connection.getCatalog();
+		for (String table : List.of("sak_sessions", "SAK_SESSIONS")) {
+			try (ResultSet rs = metadata.getColumns(catalog, null, table, null)) {
+				while (rs.next()) {
+					String name = rs.getString("COLUMN_NAME");
+					if (name != null) {
+						columns.add(name.toLowerCase(Locale.ROOT));
+					}
+				}
+			}
+			if (!columns.isEmpty()) {
+				break;
+			}
+		}
+		if (columns.isEmpty()) {
+			try (var statement = connection.createStatement();
+					ResultSet rs = statement.executeQuery("SELECT * FROM sak_sessions WHERE 1=0")) {
+				var result = rs.getMetaData();
+				for (int i = 1; i <= result.getColumnCount(); i++) {
+					columns.add(result.getColumnName(i).toLowerCase(Locale.ROOT));
+				}
+			}
+		}
+		if (!columns.contains("model")) {
+			db.update("ALTER TABLE sak_sessions ADD COLUMN model VARCHAR(128) NOT NULL DEFAULT ''");
+		}
+		if (!columns.contains("reasoning_level")) {
+			db.update("ALTER TABLE sak_sessions ADD COLUMN reasoning_level VARCHAR(32) NOT NULL DEFAULT 'none'");
 		}
 	}
 
@@ -137,9 +177,9 @@ final class SessionStore implements AutoCloseable {
 			}
 		}
 
-		void update(String sql, Object... args) throws SQLException {
+		int update(String sql, Object... args) throws SQLException {
 			try (var stmt = prepare(sql, args)) {
-				stmt.executeUpdate();
+				return stmt.executeUpdate();
 			}
 		}
 
@@ -154,8 +194,11 @@ final class SessionStore implements AutoCloseable {
 		}
 
 		static Session session(ResultSet rs) throws SQLException {
+			String model = rs.getString("model");
+			String reasoningLevel = rs.getString("reasoning_level");
 			return new Session(rs.getString("id"), rs.getString("title"), rs.getString("agent_id"),
-					rs.getString("status"), rs.getLong("updated_at"), rs.getBoolean("pinned"), rs.getBoolean("archived"));
+					rs.getString("status"), rs.getLong("updated_at"), rs.getBoolean("pinned"), rs.getBoolean("archived"),
+					model == null ? "" : model, reasoningLevel == null || reasoningLevel.isBlank() ? "none" : reasoningLevel);
 		}
 
 		static Turn turn(ResultSet rs) throws SQLException {
@@ -178,10 +221,33 @@ final class SessionStore implements AutoCloseable {
 		}
 
 		Session create(String owner, String title, String agent) throws SQLException {
+			return create(owner, title, agent, "", "none");
+		}
+
+		Session create(String owner, String title, String agent, String model, String reasoningLevel) throws SQLException {
 			String id = UUID.randomUUID().toString();
-			update("INSERT INTO sak_sessions(id,owner_id,title,agent_id,updated_at) VALUES(?,?,?,?,?)",
-					id, ownerKey(owner), title, agent, System.currentTimeMillis());
+			update("""
+					INSERT INTO sak_sessions(id,owner_id,title,agent_id,updated_at,model,reasoning_level)
+					VALUES(?,?,?,?,?,?,?)
+					""", id, ownerKey(owner), title, agent, System.currentTimeMillis(), model, reasoningLevel);
 			return owned(owner, id);
+		}
+
+		void updateSelection(String id, String model, String reasoningLevel) throws SQLException {
+			update("UPDATE sak_sessions SET model=?, reasoning_level=? WHERE id=?", model, reasoningLevel, id);
+		}
+
+		String preference(String owner) throws SQLException {
+			return query("SELECT reasoning_level FROM sak_preferences WHERE owner_id=?", rs -> rs.getString(1),
+					ownerKey(owner)).stream().findFirst().orElse("none");
+		}
+
+		void setPreference(String owner, String reasoningLevel) throws SQLException {
+			String key = ownerKey(owner);
+			int updated = update("UPDATE sak_preferences SET reasoning_level=? WHERE owner_id=?", reasoningLevel, key);
+			if (updated == 0) {
+				update("INSERT INTO sak_preferences(owner_id,reasoning_level) VALUES(?,?)", key, reasoningLevel);
+			}
 		}
 
 		void status(String id, String status) throws SQLException {

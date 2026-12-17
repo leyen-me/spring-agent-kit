@@ -19,6 +19,7 @@ import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.AgentMessage;
 import io.github.springagentkit.core.AgentRun;
+import io.github.springagentkit.core.ModelInfo;
 import io.github.springagentkit.ui.SessionStore.Db;
 import io.github.springagentkit.ui.SessionStore.Session;
 import io.github.springagentkit.ui.SessionStore.Turn;
@@ -55,7 +56,20 @@ final class SessionRuntime implements AutoCloseable {
 		}
 		String turnId = store.transaction(db -> {
 			Session session = db.owned(owner, id);
-			input.validate(agent(session.agentId()), parser != null);
+			AgentInfo agent = agent(session.agentId());
+			String model = SessionModels.messageModel(agent, session, input.model());
+			ModelInfo info = SessionModels.info(agent, model);
+			input.validate(agent, parser != null, info);
+			String reasoningLevel;
+			boolean savePreference = false;
+			if (!input.reasoningLevel().isEmpty()) {
+				SessionModels.checkReasoning(info, input.reasoningLevel());
+				reasoningLevel = input.reasoningLevel();
+				savePreference = true;
+			}
+			else {
+				reasoningLevel = SessionModels.supportedOrNone(info, session.reasoningLevel());
+			}
 			var existing = db.query("SELECT id FROM sak_turns WHERE session_id=? AND client_id=?",
 					rs -> rs.getString(1), id, input.clientMessageId());
 			if (!existing.isEmpty()) {
@@ -64,6 +78,12 @@ final class SessionRuntime implements AutoCloseable {
 			if (db.query("SELECT count(*) FROM sak_turns WHERE session_id=? AND state='queued'",
 					rs -> rs.getInt(1), id).get(0) >= 16) {
 				throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS);
+			}
+			if (savePreference) {
+				db.setPreference(owner, reasoningLevel);
+			}
+			if (!model.equals(session.model()) || !reasoningLevel.equals(session.reasoningLevel())) {
+				db.updateSelection(id, model, reasoningLevel);
 			}
 			return db.insert(session, input).id();
 		});
@@ -197,8 +217,9 @@ final class SessionRuntime implements AutoCloseable {
 				checkpoint();
 				List<AgentMessage> history = store.transaction(db -> history(db, id));
 				SessionInput input = turn.input();
-				engine.run(new AgentRun(session.agentId(), input.model(), owner, id, history, input.message(),
-						input.attachments().stream().map(SessionRuntime.this::extract).toList()), this);
+				engine.run(new AgentRun(session.agentId(), session.model(), owner, id, history, input.message(),
+						input.attachments().stream().map(SessionRuntime.this::extract).toList(),
+						session.reasoningLevel()), this);
 				checkpoint();
 			}
 			catch (RuntimeException ex) {

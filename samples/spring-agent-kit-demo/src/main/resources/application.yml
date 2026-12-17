@@ -15,5 +15,11 @@ spring:
 
 spring-agent-kit:
   system-prompt: 你是一个乐于助人的 AI 助手，请用简洁清晰的中文回答问题。
+  models:
+    deepseek-flash:
+      reasoning-levels: [none, low, medium, high]
+      context-length: 128000
+      output-length: 16000
+      vision: true
   ui:
     title: Spring Agent Kit Demo

@@ -68,7 +68,7 @@ public class AgentKitAutoConfiguration {
 		var catalog = new AgentCatalog(context, properties);
 		var agents = catalog.definitions();
 		return new SpringAiAgentEngine(models.getIfUnique(), agents, catalog.tools(agents), catalog.skills(agents),
-				policy.getIfAvailable());
+				policy.getIfAvailable(), properties.modelMetadata());
 	}
 
 	@Configuration(proxyBeanMethods = false)

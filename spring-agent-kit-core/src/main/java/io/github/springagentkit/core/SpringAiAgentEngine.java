@@ -1,5 +1,7 @@
 package io.github.springagentkit.core;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,10 +18,12 @@ import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
 import org.springframework.ai.chat.messages.UserMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.metadata.Usage;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.MessageAggregator;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.tool.ToolCallback;
@@ -29,6 +33,7 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 	private final Map<String, AgentDefinition> definitions = new LinkedHashMap<>();
 	private final Map<String, ToolCallback> tools;
 	private final Map<String, AgentSkill> skills;
+	private final Map<String, ModelInfo> modelMetadata;
 	private final ChatModel model;
 	private final ToolPolicy policy;
 	private final ScheduledThreadPoolExecutor timer = new ScheduledThreadPoolExecutor(1, runnable -> {
@@ -45,11 +50,17 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 
 	public SpringAiAgentEngine(ChatModel model, List<AgentDefinition> agents, Map<String, ToolCallback> tools,
 			Map<String, AgentSkill> skills, ToolPolicy policy) {
+		this(model, agents, tools, skills, policy, Map.of());
+	}
+
+	public SpringAiAgentEngine(ChatModel model, List<AgentDefinition> agents, Map<String, ToolCallback> tools,
+			Map<String, AgentSkill> skills, ToolPolicy policy, Map<String, ModelInfo> modelMetadata) {
 		this.timer.setRemoveOnCancelPolicy(true);
 		this.model = model;
 		this.tools = Map.copyOf(tools);
 		this.skills = Map.copyOf(skills);
 		this.policy = policy;
+		this.modelMetadata = modelMetadata == null ? Map.of() : Map.copyOf(modelMetadata);
 		if (agents.isEmpty()) {
 			throw new IllegalArgumentException("At least one agent is required");
 		}
@@ -68,7 +79,33 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 
 	@Override
 	public List<AgentInfo> agents() {
-		return this.definitions.values().stream().map(a -> new AgentInfo(a.id(), a.name(), a.models())).toList();
+		return this.definitions.values().stream().map(agent -> {
+			String defaultModel = agent.models().isEmpty() ? configuredDefaultModel() : agent.models().get(0);
+			Map<String, ModelInfo> metadata = new LinkedHashMap<>();
+			for (String name : agent.models()) {
+				if (name != null && !name.isBlank()) {
+					metadata.put(name, modelInfo(name));
+				}
+			}
+			if (defaultModel != null && !defaultModel.isBlank()) {
+				metadata.putIfAbsent(defaultModel, modelInfo(defaultModel));
+			}
+			return new AgentInfo(agent.id(), agent.name(), agent.models(), defaultModel, metadata);
+		}).toList();
+	}
+
+	private String configuredDefaultModel() {
+		ChatOptions options = this.model.getOptions();
+		String configured = options == null ? null : options.getModel();
+		return configured == null ? "" : configured;
+	}
+
+	private ModelInfo modelInfo(String name) {
+		if (name == null || name.isBlank()) {
+			return ModelInfo.defaults("");
+		}
+		ModelInfo configured = this.modelMetadata.get(name);
+		return configured != null ? configured : ModelInfo.defaults(name);
 	}
 
 	@Override
@@ -90,6 +127,7 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 	private String loop(AgentRun run, AgentChannel channel, AgentDefinition agent, Budget budget, boolean main,
 			AgentTasks tasks) {
 		String selected = selectModel(run, agent);
+		ModelInfo info = modelInfo(selected == null ? "" : selected);
 		List<Message> messages = AgentPrompts.messages(agent, run, this.skills);
 		List<ToolCallback> actions = AgentActions.actions(channel, agent, this.skills, tasks, main ? (id, task) -> {
 			AgentRun child = new AgentRun(id, null, run.userId(), run.sessionId(), List.of(), task, List.of());
@@ -109,6 +147,8 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 			if (selected != null) {
 				options.model(selected);
 			}
+			options.maxTokens(info.outputLength());
+			applyReasoning(options, run.reasoningLevel());
 			if (main) {
 				String steer = channel.pollSteer();
 				if (steer != null && !steer.isBlank()) {
@@ -151,14 +191,67 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 		throw new IllegalStateException("Agent step limit exceeded");
 	}
 
-	private static String selectModel(AgentRun run, AgentDefinition agent) {
-		if (run.model() == null || run.model().isBlank()) {
-			return agent.models().isEmpty() ? null : agent.models().get(0);
+	private String selectModel(AgentRun run, AgentDefinition agent) {
+		String requested = run.model() == null ? "" : run.model();
+		if (!agent.models().isEmpty()) {
+			if (requested.isBlank()) {
+				return agent.models().get(0);
+			}
+			if (!agent.models().contains(requested)) {
+				throw new IllegalArgumentException("Unknown model");
+			}
+			return requested;
 		}
-		if (!agent.models().contains(run.model())) {
+		String configured = configuredDefaultModel();
+		if (requested.isBlank()) {
+			return configured.isBlank() ? null : configured;
+		}
+		if (configured.isBlank() || !configured.equals(requested)) {
 			throw new IllegalArgumentException("Unknown model");
 		}
-		return run.model();
+		return configured;
+	}
+
+	private static void applyReasoning(ToolCallingChatOptions.Builder<?> options, String reasoningLevel) {
+		String level = reasoningLevel == null || reasoningLevel.isBlank() ? ModelInfo.REASONING_NONE : reasoningLevel;
+		boolean enabled = !ModelInfo.REASONING_NONE.equals(level);
+		if (enabled) {
+			Method effort = findMethod(options, "reasoningEffort", String.class);
+			if (effort == null) {
+				throw new IllegalStateException("Selected model does not support reasoning effort");
+			}
+			invoke(effort, options, level);
+		}
+		Method replay = findMethod(options, "replayReasoningContent", boolean.class);
+		if (replay == null) {
+			replay = findMethod(options, "replayReasoningContent", Boolean.class);
+		}
+		if (replay != null) {
+			invoke(replay, options, enabled);
+		}
+	}
+
+	private static Method findMethod(Object target, String name, Class<?>... parameterTypes) {
+		try {
+			Method method = target.getClass().getMethod(name, parameterTypes);
+			method.trySetAccessible();
+			return method;
+		}
+		catch (NoSuchMethodException ex) {
+			return null;
+		}
+	}
+
+	private static void invoke(Method method, Object target, Object argument) {
+		try {
+			method.invoke(target, argument);
+		}
+		catch (InvocationTargetException ex) {
+			throw new IllegalStateException("Failed to apply model options", ex.getCause());
+		}
+		catch (IllegalAccessException ex) {
+			throw new IllegalStateException("Failed to apply model options", ex);
+		}
 	}
 
 	private ChatResponse stream(Prompt prompt, AgentChannel channel, boolean main, long timeout) {
@@ -166,6 +259,7 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 		long cacheRead = 0;
 		long cacheWrite = 0;
 		int length = 0;
+		int reasoningLength = 0;
 		var stream = this.model.stream(prompt).onErrorMap(error -> new IllegalStateException("Model stream failed"));
 		var flux = new MessageAggregator().aggregate(stream, aggregated::set);
 		long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
@@ -179,7 +273,11 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 				Usage usage = chunk.getMetadata().getUsage();
 				cacheRead = Math.max(cacheRead, count(usage.getCacheReadInputTokens()));
 				cacheWrite = Math.max(cacheWrite, count(usage.getCacheWriteInputTokens()));
-				String text = chunk.getResult() == null ? null : chunk.getResult().getOutput().getText();
+				AssistantMessage output = chunk.getResult() == null ? null : chunk.getResult().getOutput();
+				if (output == null) {
+					continue;
+				}
+				String text = output.getText();
 				if (text != null && !text.isEmpty()) {
 					length += text.length();
 					if (length > 1000000) {
@@ -187,6 +285,21 @@ public final class SpringAiAgentEngine implements AgentEngine, AutoCloseable {
 					}
 					if (main) {
 						channel.emit("delta", Map.of("text", text));
+					}
+				}
+				if (main) {
+					List<ReasoningPart> reasoning = output.getReasoning();
+					if (reasoning != null) {
+						for (ReasoningPart part : reasoning) {
+							String reasoningText = part == null ? null : part.text();
+							if (reasoningText != null && !reasoningText.isEmpty()) {
+								reasoningLength += reasoningText.length();
+								if (reasoningLength > 1000000) {
+									throw new IllegalStateException("Agent reasoning too large");
+								}
+								channel.emit("reasoning", Map.of("text", reasoningText));
+							}
+						}
 					}
 				}
 			}

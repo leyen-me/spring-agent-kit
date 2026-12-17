@@ -55,6 +55,21 @@ spring-agent-kit:
 
 `base-url` 指向任意 OpenAI 兼容服务即可，例如 DeepSeek、OpenRouter、本地 Ollama 等（具体路径以各家文档为准）。
 
+模型能力元数据通过 `spring-agent-kit.models.<模型名>` 配置，模型连接仍由宿主的 Spring AI 配置（如上面的 `spring.ai.openai.*`）提供。模型名需与 Agent 的 `models` 或宿主默认模型名完全一致，未配置的模型使用默认值（仅 `none`、上下文 256000、输出 32000、不支持视觉）。
+
+```yaml
+spring-agent-kit:
+  models:
+    gpt-4o-mini:
+      # 必须包含 none（不启用推理），可选项：none、minimal、low、medium、high、xhigh
+      reasoning-levels: [none, low, medium, high]
+      context-length: 128000
+      output-length: 16000
+      vision: true
+```
+
+`reasoning-levels` 不能为空、不能重复且值必须为上述小写规范名；`context-length` 取值 1024–10000000；`output-length` 取值 1–`context-length`。非法配置会在启动时快速失败。
+
 ### 3. 启动并访问
 
 正常启动你的 Spring Boot 应用，打开：
@@ -84,6 +99,10 @@ spring-agent-kit
 | `spring-agent-kit.ui.enabled` | `true` | 是否启用内置 UI 及其接口 |
 | `spring-agent-kit.ui.path` | `/agent` | UI 访问路径（以 `/` 开头，不要以 `/` 结尾） |
 | `spring-agent-kit.ui.title` | `Spring Agent Kit` | 页面标题与标签页标题 |
+| `spring-agent-kit.models.<name>.reasoning-levels` | `[none]` | 模型可选的推理强度，须包含 `none`，允许 `none/minimal/low/medium/high/xhigh` |
+| `spring-agent-kit.models.<name>.context-length` | `256000` | 模型上下文长度（1024–10000000） |
+| `spring-agent-kit.models.<name>.output-length` | `32000` | 单轮输出 Token 上限（1–`context-length`），运行时作为 `maxTokens` 传给模型 |
+| `spring-agent-kit.models.<name>.vision` | `false` | 模型是否支持图片输入；关闭时拒绝 `image/*` 附件 |
 
 ## 本地运行 Demo
 
@@ -153,25 +172,30 @@ AgentService agentService(MyDeps deps) {
 
 | 方法 | 相对路径 | 用途 |
 | --- | --- | --- |
-| GET | `/agents` | Agent 和可选模型 |
+| GET | `/agents` | Agent、可选模型、默认模型和模型元数据 |
+| GET | `/preferences` | 当前用户保存的偏好，如 `{"reasoningLevel":"high"}`，默认 `none` |
 | GET | `/sessions?offset=0&limit=100&q=` | 分页搜索会话 |
-| POST | `/sessions` | 用 `agentId` 和 `title` 创建会话 |
-| GET | `/sessions/{id}` | 获取会话当前状态 |
-| PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived` |
-| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`attachments` |
+| POST | `/sessions` | 用 `agentId`、`title` 创建会话，可指定 `model`、`reasoningLevel` |
+| GET | `/sessions/{id}` | 获取会话当前状态（包含 `model` 与 `reasoningLevel`） |
+| PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived`，也可修改 `reasoningLevel` |
+| POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`attachments` |
 | GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
 | POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
 | POST | `/sessions/{id}/cancel`、`/pause`、`/resume`、`/retry` | 在指定会话执行操作 |
 | POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
 | GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
 
-每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
+`/agents` 返回 `id`、`name`、`models`、`defaultModel` 和 `modelMetadata`；`modelMetadata` 以模型名为键，值为 `{id, reasoningLevels, contextLength, outputLength, vision}`。宿主默认 Agent 即使没有可选 `models`，也会返回宿主模型默认名及其元数据。
 
-暂停在执行检查点生效，已发出的业务操作仍可能完成。取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件。导入最多 1000 轮、500 万字符。
+创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
+
+每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
+
+暂停在执行检查点生效，已发出的业务操作仍可能完成。取消不会撤销已产生的业务结果。服务重启后，未完成的轮次标记为失败，重试会重新发起一轮。会话分支和导入导出只复制成功轮次的问答文本，不包含原始附件和执行事件；导入或分支恢复的会话使用 Agent 默认模型和当前用户受支持的偏好等级。导入最多 1000 轮、500 万字符。
 
 ### 存储和身份
 
-默认在进程工作目录创建 `spring-agent-kit.db`，Demo 使用 `samples/spring-agent-kit-demo/`。容器部署请挂载持久卷，限制访问权限并定期备份。历史中可能包含业务敏感信息。建表脚本位于 UI 模块的 `spring-agent-kit/sql/V1__sessions.sql`。升级前备份数据库，回滚时使用匹配版本的备份。
+默认在进程工作目录创建 `spring-agent-kit.db`，Demo 使用 `samples/spring-agent-kit-demo/`。容器部署请挂载持久卷，限制访问权限并定期备份。历史中可能包含业务敏感信息。建表脚本位于 UI 模块的 `spring-agent-kit/sql/V1__sessions.sql`。启动时会自动为旧版 SQLite/MySQL 数据库的 `sak_sessions` 表补充 `model`、`reasoning_level` 列并创建 `sak_preferences` 表，已有会话默认空模型和 `none`。升级前仍建议备份数据库，回滚时使用匹配版本的备份。
 
 登录用户使用宿主的 Servlet Principal。匿名用户依赖有效期为 30 天的 HttpOnly Cookie，清除或过期后无法通过原身份访问历史。需要跨租户隔离时提供 `AgentUserProvider` Bean，返回由可信租户和用户身份构成的稳定唯一标识。请在宿主侧保护页面和 API，限制匿名访问、上传大小和模型用量。
 
@@ -226,7 +250,7 @@ spring-agent-kit:
 - 宿主提供可唯一确定的 Spring AI `VectorStore` 后，将 `knowledge_search` 加入 `tools`。默认按文档元数据 `userId` 过滤，只有公开共享语料才应开启 `spring-agent-kit.shared-knowledge=true`。多租户应用需确保用户标识包含租户范围。
 - 宿主注册 `WebSearchProvider` Bean 后可选择 `web_search`。使用 `web_fetch` 前须在 `spring-agent-kit.web.allowed-origins` 中配置受信任的 HTTPS 来源，例如 `[https://docs.example.org]`。只允许精确匹配的来源，不跟随重定向，最多读取 256 KiB UTF-8 文本。两个工具都需要在 `tools` 中显式选择。
 - 工具可从 Spring AI `ToolContext` 中取得 `userId`、`sessionId`、`agentId` 和 `attachments`。后台执行时不要依赖 HTTP 请求线程上的登录上下文。
-- 上传使用 `{name, mimeType, data}`，其中 `data` 为 Base64。每条消息最多 4 个附件，共 5 MiB，支持 UTF-8 文本、Markdown、CSV、JSON 及 PNG、JPEG、WebP。图片需要模型支持视觉输入。附件仅用于普通排队消息。
+- 上传使用 `{name, mimeType, data}`，其中 `data` 为 Base64。每条消息最多 4 个附件，共 5 MiB，支持 UTF-8 文本、Markdown、CSV、JSON 及 PNG、JPEG、WebP。图片需要生效模型配置 `vision: true`，否则返回 400。附件仅用于普通排队消息。
 - 宿主注册 `io.github.springagentkit.ui.DocumentParser` Bean 后可上传 PDF。由宿主实现 `parsePdf`，限制解析时间、内存和页数，提取的文本进入当前轮上下文。
 
 自定义 `AgentService` 会走兼容路径，只接收当前轮文本。需要历史、附件和交互事件时，实现 `AgentEngine`。内置运行时按最近 100 个成功轮次的问答文本构造上下文，超出字符预算时截取早期消息片段。附件和工具协议不会逐字重放到后续轮次。模型供应商决定实际缓存命中情况。子 Agent 支持一层委派，共用主轮次预算。

@@ -4,16 +4,53 @@ window.onerror = failure;
 window.onunhandledrejection = event => failure(event.reason);
 console.error = failure;
 const requests = [];
-const fixtureSession = {id:'00000000-0000-0000-0000-000000000001', title:'Example', agentId:'demo', status:'idle'};
+const sessionState = {
+  id:'00000000-0000-0000-0000-000000000001', title:'Example', agentId:'demo', status:'idle',
+  model:'offline', reasoningLevel:'high', updatedAt:'2026-01-01T00:00:00Z'
+};
 const assert = (value, message) => { if (!value) throw new Error(message); };
-window.fetch = async (url, {method, headers, body}) => {
+const bodyOf = body => body ? JSON.parse(body) : {};
+window.fetch = async (url, {method = 'GET', headers, body}) => {
   requests.push([url, method, body]);
-  if (method === 'POST') assert(headers['X-CSRF'] === 'fixture', 'Missing CSRF');
-  if (url.endsWith('/agents')) return Response.json([{id:'demo',name:'Demo',models:['offline']}]);
-  if (url.includes('/sessions?')) return Response.json([]);
-  if (url.endsWith('/sessions')) return Response.json(fixtureSession);
+  if (method !== 'GET') assert(headers['X-CSRF'] === 'fixture', 'Missing CSRF');
+  const input = bodyOf(body);
+  if (url.endsWith('/agents')) return Response.json([
+    {
+      id:'demo', name:'Demo', models:['offline'], defaultModel:'offline',
+      modelMetadata:{
+        offline:{id:'offline', reasoningLevels:['none','low','high'], contextLength:256000, outputLength:32000, vision:false}
+      }
+    },
+    {
+      id:'default-only', name:'Default only', models:[], defaultModel:'fallback',
+      modelMetadata:{
+        fallback:{id:'fallback', reasoningLevels:['none','low'], contextLength:128000, outputLength:32000, vision:false},
+        offline:{id:'offline', reasoningLevels:['none','low','high'], contextLength:256000, outputLength:32000, vision:false}
+      }
+    }
+  ]);
+  if (url.endsWith('/preferences')) return Response.json({reasoningLevel:'high'});
+  if (url.includes('/sessions?')) return Response.json([{...sessionState}]);
+  if (url.endsWith('/sessions') && method === 'POST') {
+    Object.assign(sessionState, {
+      title:input.title || sessionState.title,
+      agentId:input.agentId || sessionState.agentId,
+      model:input.model || 'offline',
+      reasoningLevel:input.reasoningLevel || 'none'
+    });
+    return Response.json({...sessionState});
+  }
+  if (url.includes('/sessions/') && method === 'PATCH') {
+    Object.assign(sessionState, input);
+    return Response.json({...sessionState});
+  }
+  if (url.includes('/sessions/') && !url.endsWith('/events') && !url.includes('/messages')
+      && !url.includes('/answers') && !url.includes('/fork') && method === 'GET') {
+    return Response.json({...sessionState});
+  }
   if (url.endsWith('/messages')) return Response.json({turnId:'turn'});
   if (url.endsWith('/answers')) return Response.json({accepted:true});
+  if (url.endsWith('/fork')) return Response.json({...sessionState, id:'00000000-0000-0000-0000-000000000002'});
   throw new Error('Unexpected endpoint ' + url);
 };
 let connection;
@@ -23,7 +60,7 @@ window.EventSource = class {
     assert(!connection, 'Duplicate subscription');
     connection = this;
   }
-  close() { connection = null; }
+  close() { if (connection === this) connection = null; }
   emit(id, type, data) {
     this.onmessage({data:JSON.stringify({id, type, turnId:'turn', data})});
   }

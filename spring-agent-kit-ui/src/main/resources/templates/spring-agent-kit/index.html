@@ -21,7 +21,7 @@
             <button data-icon="panel" data-label="toggle" id="hide-nav"></button>
         </header>
         <button data-icon="plus" data-t="newChat" id="new"></button>
-        <label class="search"><span data-icon="search"></span><input type="search" data-label="search" maxlength="100" id="query"></label>
+        <label class="search"><span data-icon="search" aria-hidden="true"></span><input type="search" data-label="search" maxlength="100" id="query"><button type="button" data-icon="close" data-label="clearSearch" id="clear-query" hidden></button></label>
         <section>
             <select data-label="filter" id="filter">
                 <option value="recent" data-t="recent"></option>
@@ -63,6 +63,7 @@
                     <input type="file" id="upload" accept=".txt,.csv,.md,.json,.png,.jpeg,.jpg,.webp" multiple hidden>
                     <button type="button" data-icon="attach" data-label="attach" id="attach"></button>
                     <select id="models" data-label="model" hidden></select>
+                    <select id="reasoning" data-label="reasoning" hidden></select>
                     <span class="space"></span>
                     <select id="mode" data-label="mode" hidden>
                         <option value="queue" data-t="queue"></option>

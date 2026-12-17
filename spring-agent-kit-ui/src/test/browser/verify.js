@@ -1,10 +1,28 @@
 (async () => {
-  const tick = () => new Promise(resolve => setTimeout(resolve, 20));
+  const tick = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
+  const until = async (check, message) => {
+    for (let i = 0; i < 50; i++) {
+      if (check()) return;
+      await tick();
+    }
+    throw new Error(message);
+  };
   const count = path => requests.filter(([url]) => url.endsWith(path)).length;
+  const app = byId('sak-app');
+  const mobile = matchMedia('(max-width:760px)').matches;
   const field = byId('sak-input');
   const enter = isComposing => field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',isComposing}));
-  await tick();
+  await until(() => byId('reasoning').options.length > 0 && byId('sessions').childNodes.length > 0, 'UI did not initialize');
   assert(byId('suggestions').children.length === 3, 'Missing suggestions');
+  assert(byId('theme').previousElementSibling?.classList.contains('sak-select'), 'Missing custom select wrapper');
+  assert(byId('theme').classList.contains('sak-native-select'), 'Native select must remain as hidden source of truth');
+  assert(!byId('reasoning').hidden, 'Reasoning selector should show for multi-level model');
+  assert(byId('reasoning').value === 'high', 'New session should default to preferred reasoning level');
+  assert(byId('reasoning').options.length === 3, 'Reasoning options missing');
+  assert(!byId('reasoning').previousElementSibling.hidden, 'Reasoning custom trigger should be visible');
+  assert(!byId('upload').accept.includes('.png'), 'Non-vision model must not accept images');
+  assert(byId('upload').accept.includes('.txt'), 'Text attachments should remain accepted');
+
   field.value = '你好';
   field.dispatchEvent(new Event('input'));
   enter(true);
@@ -13,8 +31,27 @@
   enter(false);
   await tick();
   assert(count('/sessions') === 1 && count('/messages') === 1, 'Expected one submission');
+  const createRequest = requests.find(([url, method]) => url.endsWith('/sessions') && method === 'POST');
+  const createBody = JSON.parse(createRequest[2]);
+  assert(createBody.model === 'offline' && createBody.reasoningLevel === 'high', 'Create session payload missing model/reasoning');
+  const firstMessage = requests.find(([url]) => url.endsWith('/messages'));
+  const firstMessageBody = JSON.parse(firstMessage[2]);
+  assert(firstMessageBody.model === 'offline' && firstMessageBody.reasoningLevel === 'high', 'Message payload missing model/reasoning');
+
+  const reasoningField = byId('reasoning').previousElementSibling;
+  const reasoningTrigger = reasoningField.querySelector('.sak-select-trigger');
+  reasoningTrigger.click();
+  const reasoningList = reasoningField.querySelector('.sak-select-list');
+  assert(!reasoningList.hidden && reasoningTrigger.getAttribute('aria-expanded') === 'true', 'Custom reasoning select did not open');
+  reasoningList.querySelector('.sak-select-option[data-value="low"]').click();
+  await tick();
+  assert(byId('reasoning').value === 'low', 'Custom select did not update reasoning select');
+  const reasoningPatch = requests.find(([url, method]) => method === 'PATCH' && url.includes('/sessions/'));
+  assert(reasoningPatch && JSON.parse(reasoningPatch[2]).reasoningLevel === 'low', 'Reasoning selection should PATCH the session');
+
   connection.emit(1, 'user', {text:'你好'});
-  const turn = document.querySelector('details');
+  const article = document.querySelector('article:last-child');
+  const turn = article.querySelector('details');
   assert(turn.open, 'Streaming turn should expand');
   connection.emit(2, 'question', {question:'Period?', options:['Month'], interactionId:'q'});
   byId('interaction').querySelector('button').click();
@@ -25,34 +62,153 @@
   await tick();
   assert(count('/answers') === 2, 'Interaction answers missing');
   connection.emit(5, 'answered', {interactionId:'p'});
-  connection.emit(6, 'tool', {id:'tool',name:'report',status:'succeeded'});
-  connection.emit(7, 'delta', {text:'**Final** <img src=x>'});
-  connection.emit(7, 'delta', {text:'duplicate'});
-  connection.emit(8, 'done', {});
+
+  connection.emit(6, 'usage', {input:10000, output:2300, cacheRead:50, cacheWrite:10});
+  assert(byId('usage').textContent === '12.3K / 256K (5%)', 'Context usage display incorrect');
+  assert(!byId('usage').classList.contains('warn'), 'Usage should not warn below 80%');
+
+  connection.emit(7, 'delta', {text:'Checking '});
+  connection.emit(8, 'tool', {id:'tool', name:'report', status:'running'});
+  const toolRow = turn.querySelector('.tool-row');
+  assert(toolRow && toolRow.dataset.status === 'running', 'Running tool row missing');
+  assert(toolRow.textContent.startsWith('report · '), 'Tool row text missing');
+  assert(toolRow.querySelector('.spin'), 'Running tool should show spinner');
+  connection.emit(9, 'tool', {id:'tool', name:'report', status:'succeeded'});
+  assert(toolRow.dataset.status === 'succeeded' && toolRow.querySelector('.status-succeeded'), 'Succeeded tool status missing');
+  connection.emit(10, 'delta', {text:'**Final** <img src=x>'});
+  connection.emit(10, 'delta', {text:'duplicate'});
+  await tick();
+  const timeline = turn.querySelector('.timeline');
+  const visibleBlocks = [...timeline.children].filter(node =>
+    node.classList.contains('content-block') || node.classList.contains('tool-row'));
+  assert(visibleBlocks.length === 3, 'Expected chronological process blocks');
+  assert(visibleBlocks[0].textContent.includes('Checking'), 'Pre-tool text should stay before tool');
+  assert(visibleBlocks[1].classList.contains('tool-row'), 'Tool should follow pre-tool text');
+  assert(visibleBlocks[2].querySelector('strong')?.textContent === 'Final', 'Post-tool text should follow tool');
+
+  connection.emit(11, 'usage', {input:200000, output:5000});
+  assert(byId('usage').textContent === '205K / 256K (80%)', 'Context usage should use latest occupancy');
+  assert(byId('usage').classList.contains('warn'), 'Usage should warn at 80%');
+  assert(byId('usage').title.includes('210000 / 7300 / 50 / 10'), 'Usage tooltip should include cumulative breakdown');
+
+  connection.emit(12, 'done', {});
   assert(!turn.open && !turn.hidden, 'Completed steps should collapse');
-  const prose = document.querySelector('.prose');
-  assert(prose.querySelector('strong').textContent === 'Final', 'Missing Markdown');
+  const prose = article.querySelector('.prose');
+  assert(prose.querySelector('strong')?.textContent === 'Final', 'Missing Markdown');
   assert(!prose.querySelector('img') && !prose.textContent.includes('duplicate'), 'Unsafe or duplicated content');
+  const remaining = [...timeline.children].filter(node =>
+    node.classList.contains('content-block') || node.classList.contains('tool-row'));
+  assert(remaining.length === 2 && remaining[0].textContent.includes('Checking')
+    && remaining[1].classList.contains('tool-row'), 'Final text duplicated or process order broken');
+
+  const actionButtons = article.querySelectorAll('.msg-action');
+  assert(actionButtons.length === 2, 'Assistant action buttons missing');
+  for (const button of actionButtons) {
+    assert(button.querySelector('svg') && button.title && button.getAttribute('aria-label'), 'Action icon button missing accessible label');
+  }
+  assert(getComputedStyle(actionButtons[0]).opacity === '0', 'Message actions should be hidden by default');
+  actionButtons[0].focus();
+  await tick(260);
+  assert(getComputedStyle(actionButtons[0]).opacity === '1', 'Message actions should show on focus');
+  actionButtons[0].blur();
   assert(document.querySelector('main').scrollWidth <= innerWidth, 'Horizontal overflow');
-  connection.emit(9, 'user', {text:'Next'});
-  connection.emit(10, 'plan', {text:'Execution plan'});
+
+  connection.emit(13, 'user', {text:'Next'});
+  connection.emit(14, 'reasoning', {text:'Thinking through it'});
+  connection.emit(15, 'plan', {text:'Execution plan'});
   const next = document.querySelector('article:last-child details');
+  assert(next.querySelector('.reasoning-block')?.textContent.includes('Thinking through it'), 'Reasoning block missing');
   next.querySelector('summary').click();
   assert(!next.open, 'Manual collapse should be preserved');
   next.querySelector('summary').click();
-  connection.emit(11, 'done', {text:'Ready'});
+  connection.emit(16, 'done', {text:'Ready'});
   assert(next.open, 'Manual expansion must override automatic collapse');
-  if (matchMedia('(max-width:760px)').matches) {
+  assert(document.querySelector('article:last-child .prose').textContent === 'Ready', 'Final text missing');
+
+  if (mobile) {
+    assert(app.classList.contains('closed'), 'Mobile sidebar should start closed');
+  } else {
+    assert(!app.classList.contains('closed'), 'Desktop sidebar should start open');
+    byId('hide-nav').click();
+    assert(app.classList.contains('closed'), 'Desktop sidebar should close');
+    byId('show-nav').click();
+    assert(!app.classList.contains('closed'), 'Desktop sidebar should reopen');
+  }
+
+  if (mobile) byId('show-nav').click();
+  byId('new').click();
+  await tick();
+  assert(byId('reasoning').value === 'low', 'New chat should default to last selected reasoning level');
+  if (mobile) byId('show-nav').click();
+  byId('filter').dispatchEvent(new Event('change'));
+  await tick();
+  const sessionRow = byId('sessions').querySelector('button');
+  assert(sessionRow, 'Missing session row');
+  sessionRow.click();
+  await until(() => byId('reasoning').value === 'low', 'Selected session reasoning should be restored');
+  await tick();
+  assert(byId('reasoning').value === 'low', 'Selected session reasoning should be restored');
+  assert(byId('models').value === 'offline', 'Selected session model should be restored');
+
+  if (mobile) byId('show-nav').click();
+  byId('new').click();
+  await tick();
+  assert(byId('reasoning').value === 'low', 'New chat should keep last selected reasoning level');
+  field.value = '再次';
+  field.dispatchEvent(new Event('input'));
+  const createCount = count('/sessions');
+  const messageCount = count('/messages');
+  enter(false);
+  await until(() => count('/sessions') === createCount + 1 && count('/messages') === messageCount + 1, 'New session submission failed');
+  const lastCreate = requests.filter(([url, method]) => url.endsWith('/sessions') && method === 'POST').pop();
+  const lastMessage = requests.filter(([url]) => url.endsWith('/messages')).pop();
+  assert(JSON.parse(lastCreate[2]).reasoningLevel === 'low', 'New chat payload should include selected reasoning level');
+  assert(JSON.parse(lastMessage[2]).reasoningLevel === 'low', 'Message payload should include selected reasoning level');
+  await tick();
+
+  if (mobile) {
     byId('show-nav').click();
     assert(document.querySelector('main').inert, 'Mobile drawer must disable background controls');
     byId('hide-nav').click();
     assert(!document.querySelector('main').inert, 'Mobile drawer failed to close');
   }
-  byId('theme').value = 'dark';
-  byId('theme').dispatchEvent(new Event('change'));
+
+  byId('settings').click();
+  const themeSelect = byId('theme');
+  const themeField = themeSelect.previousElementSibling;
+  const themeTrigger = themeField.querySelector('.sak-select-trigger');
+  themeTrigger.click();
+  const themeList = themeField.querySelector('.sak-select-list');
+  assert(!themeList.hidden && themeTrigger.getAttribute('aria-expanded') === 'true', 'Custom select did not open');
+  themeList.querySelector('.sak-select-option[data-value="dark"]').click();
+  assert(themeSelect.value === 'dark', 'Custom select did not update native select');
   assert(document.documentElement.dataset.theme === 'dark', 'Theme preference failed');
-  byId('theme').value = 'auto';
-  byId('theme').dispatchEvent(new Event('change'));
+  assert(themeList.hidden && themeTrigger.getAttribute('aria-expanded') === 'false', 'Custom select did not close');
+  byId('preferences').close();
+  themeSelect.value = 'auto';
+  themeSelect.dispatchEvent(new Event('change'));
+  assert(['light','dark'].includes(document.documentElement.dataset.theme), 'System theme preference failed');
+
+  if (mobile) byId('show-nav').click();
+  byId('new').click();
+  await tick();
+  byId('agents').value = 'default-only';
+  byId('agents').dispatchEvent(new Event('change'));
+  await tick();
+  assert(byId('models').hidden && byId('models').previousElementSibling.hidden, 'Empty model list should hide selector');
+  field.value = '默认模型';
+  field.dispatchEvent(new Event('input'));
+  const defaultCreateCount = count('/sessions');
+  const defaultMessageCount = count('/messages');
+  enter(false);
+  await until(() => count('/sessions') === defaultCreateCount + 1 && count('/messages') === defaultMessageCount + 1, 'Default model submission failed');
+  const defaultCreate = requests.filter(([url, method]) => url.endsWith('/sessions') && method === 'POST').pop();
+  assert(JSON.parse(defaultCreate[2]).model === '', 'UI should submit blank model when no selectable models');
+  assert(sessionState.model === 'offline', 'Server-resolved default model should be retained');
+  await tick();
+  connection.emit(1, 'user', {text:'默认模型'});
+  connection.emit(2, 'usage', {input:10000, output:2300});
+  assert(byId('usage').textContent === '12.3K / 256K (5%)', 'Server default model metadata should drive context usage');
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

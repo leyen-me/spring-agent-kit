@@ -6,6 +6,7 @@ import java.util.UUID;
 
 import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
+import io.github.springagentkit.core.ModelInfo;
 import io.github.springagentkit.ui.SessionStore.Db;
 import io.github.springagentkit.ui.SessionStore.Session;
 import jakarta.servlet.http.HttpServletRequest;
@@ -33,7 +34,8 @@ import static io.github.springagentkit.ui.SessionInput.check;
 @RequestMapping("${spring-agent-kit.ui.path:/agent}/api")
 final class SessionController {
 
-	record Details(String title, String agentId, Boolean pinned, Boolean archived) {}
+	record Details(String title, String agentId, Boolean pinned, Boolean archived, String model,
+			String reasoningLevel) {}
 	record Answer(String interactionId, String answer) {}
 	record Fork(String turnId) {}
 	record Pair(String message, String result) {}
@@ -73,6 +75,12 @@ final class SessionController {
 		return engine.agents();
 	}
 
+	@GetMapping("/preferences")
+	Map<String, String> preferences(HttpServletRequest request) {
+		String user = owner(request);
+		return Map.of("reasoningLevel", store.transaction(db -> db.preference(user)));
+	}
+
 	@GetMapping("/sessions/{id}")
 	Session session(HttpServletRequest request, @PathVariable UUID id) {
 		String user = owner(request);
@@ -97,7 +105,21 @@ final class SessionController {
 	Session create(HttpServletRequest request, @RequestBody Details body) {
 		String user = owner(request);
 		String name = body.title() == null || body.title().isBlank() ? "New chat" : title(body.title());
-		return store.transaction(db -> db.create(user, name, runtime.agent(body.agentId()).id()));
+		return store.transaction(db -> {
+			AgentInfo agent = runtime.agent(body.agentId());
+			String model = SessionModels.createModel(agent, body.model());
+			ModelInfo info = SessionModels.info(agent, model);
+			String reasoningLevel;
+			if (body.reasoningLevel() != null && !body.reasoningLevel().isBlank()) {
+				SessionModels.checkReasoning(info, body.reasoningLevel());
+				reasoningLevel = body.reasoningLevel();
+				db.setPreference(user, reasoningLevel);
+			}
+			else {
+				reasoningLevel = SessionModels.supportedOrNone(info, db.preference(user));
+			}
+			return db.create(user, name, agent.id(), model, reasoningLevel);
+		});
 	}
 
 	@PatchMapping(value = "/sessions/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -105,10 +127,23 @@ final class SessionController {
 		String user = owner(request);
 		return store.transaction(db -> {
 			Session old = db.owned(user, id.toString());
-			db.update("UPDATE sak_sessions SET title=?,pinned=?,archived=? WHERE id=?",
-					body.title() == null ? old.title() : title(body.title()),
+			String model = old.model();
+			String reasoningLevel = old.reasoningLevel() == null ? ModelInfo.REASONING_NONE : old.reasoningLevel();
+			if (body.reasoningLevel() != null) {
+				AgentInfo agent = runtime.agent(old.agentId());
+				model = SessionModels.sessionModel(agent, old.model());
+				ModelInfo info = SessionModels.info(agent, model);
+				SessionModels.checkReasoning(info, body.reasoningLevel());
+				if (!body.reasoningLevel().equals(reasoningLevel)) {
+					reasoningLevel = body.reasoningLevel();
+					db.setPreference(user, reasoningLevel);
+				}
+			}
+			db.update("""
+					UPDATE sak_sessions SET title=?,pinned=?,archived=?,model=?,reasoning_level=? WHERE id=?
+					""", body.title() == null ? old.title() : title(body.title()),
 					body.pinned() == null ? old.pinned() : body.pinned(),
-					body.archived() == null ? old.archived() : body.archived(), old.id());
+					body.archived() == null ? old.archived() : body.archived(), model, reasoningLevel, old.id());
 			return db.owned(user, old.id());
 		});
 	}
@@ -173,7 +208,7 @@ final class SessionController {
 
 	private Session restore(String user, Archive archive) {
 		check(archive.turns() != null && archive.turns().size() <= 1000);
-		String agent = runtime.agent(archive.agentId()).id();
+		AgentInfo agent = runtime.agent(archive.agentId());
 		long length = 0;
 		for (Pair item : archive.turns()) {
 			check(item != null && item.message() != null && !item.message().isBlank() && item.result() != null);
@@ -181,7 +216,9 @@ final class SessionController {
 			check(item.message().length() <= 65536 && length <= 5_000_000);
 		}
 		return store.transaction(db -> {
-			Session session = db.create(user, title(archive.title()), agent);
+			String model = SessionModels.defaultModel(agent);
+			String reasoningLevel = SessionModels.supportedOrNone(SessionModels.info(agent, model), db.preference(user));
+			Session session = db.create(user, title(archive.title()), agent.id(), model, reasoningLevel);
 			for (Pair pair : archive.turns()) {
 				var turn = db.insert(session, new SessionInput(pair.message(), null, null, null, null));
 				db.emit(turn, "user", Map.of("text", pair.message()));

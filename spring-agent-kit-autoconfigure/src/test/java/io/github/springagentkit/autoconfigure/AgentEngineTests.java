@@ -9,10 +9,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import io.github.springagentkit.core.AgentChannel;
 import io.github.springagentkit.core.AgentEngine;
+import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.AgentMessage;
 import io.github.springagentkit.core.AgentRun;
 import io.github.springagentkit.core.AgentService;
 import io.github.springagentkit.core.AgentTools;
+import io.github.springagentkit.core.ModelInfo;
 import io.github.springagentkit.core.ServiceAgentEngine;
 import io.github.springagentkit.core.SpringAiAgentEngine;
 import org.junit.jupiter.api.Test;
@@ -22,12 +24,15 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.ToolResponseMessage;
+import org.springframework.ai.chat.messages.part.ReasoningPart;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.model.Generation;
 import org.springframework.ai.chat.model.ToolContext;
+import org.springframework.ai.chat.prompt.ChatOptions;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.model.tool.ToolCallingChatOptions;
+import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -228,6 +233,99 @@ class AgentEngineTests {
 		});
 	}
 
+	@Test
+	void exposesConfiguredModelMetadataAndDefaultModel() {
+		configured().withPropertyValues("spring-agent-kit.models.test.reasoning-levels[0]=none",
+				"spring-agent-kit.models.test.reasoning-levels[1]=high", "spring-agent-kit.models.test.context-length=128000",
+				"spring-agent-kit.models.test.output-length=16000", "spring-agent-kit.models.test.vision=true")
+				.run(context -> {
+					AgentInfo shop = context.getBean(AgentEngine.class).agents().stream()
+							.filter(agent -> agent.id().equals("shop")).findFirst().orElseThrow();
+					assertThat(shop.defaultModel()).isEqualTo("test");
+					assertThat(shop.models()).containsExactly("test");
+					ModelInfo info = shop.modelMetadata().get("test");
+					assertThat(info).isEqualTo(new ModelInfo("test", List.of("none", "high"), 128000, 16000, true));
+				});
+	}
+
+	@Test
+	void defaultAgentUsesChatModelDefaultModelAndMetadata() {
+		this.model.chatOptions = ToolCallingChatOptions.builder().model("host-default").build();
+		this.runner.withClassLoader(new FilteredClassLoader("org.springframework.ai.vectorstore"))
+				.withPropertyValues("spring-agent-kit.models.host-default.context-length=64000",
+						"spring-agent-kit.models.host-default.output-length=4000")
+				.run(context -> {
+					AgentEngine engine = context.getBean(AgentEngine.class);
+					AgentInfo agent = engine.agents().stream().filter(item -> item.id().equals("default")).findFirst()
+							.orElseThrow();
+					assertThat(agent.models()).isEmpty();
+					assertThat(agent.defaultModel()).isEqualTo("host-default");
+					assertThat(agent.modelMetadata()).containsKey("host-default");
+					assertThat(agent.modelMetadata().get("host-default").contextLength()).isEqualTo(64000);
+				});
+	}
+
+	@Test
+	void agentWithoutModelsAcceptsConfiguredDefaultModelAndRejectsUnknown() {
+		this.model.chatOptions = ToolCallingChatOptions.builder().model("host-default").build();
+		this.runner.run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			engine.run(new AgentRun("default", "host-default", "alice", "one", List.of(), "hi", List.of()),
+					this.channel);
+			assertThat(this.channel.answer).isEqualTo("done");
+			assertThat(this.channel.events).contains("final");
+			assertThat(((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getModel())
+					.isEqualTo("host-default");
+			assertThatThrownBy(() -> engine.run(new AgentRun("default", "other", "alice", "one", List.of(), "hi",
+					List.of()), this.channel)).isInstanceOf(IllegalArgumentException.class);
+		});
+		this.model.chatOptions = null;
+		this.runner.run(context -> {
+			AgentEngine engine = context.getBean(AgentEngine.class);
+			assertThatThrownBy(() -> engine.run(new AgentRun("default", "host-default", "alice", "one", List.of(), "hi",
+					List.of()), this.channel)).isInstanceOf(IllegalArgumentException.class);
+		});
+	}
+
+	@Test
+	void appliesOutputLengthAndReasoningEffortToOptions() {
+		configured().withPropertyValues("spring-agent-kit.models.test.reasoning-levels[0]=none",
+				"spring-agent-kit.models.test.reasoning-levels[1]=high",
+				"spring-agent-kit.models.test.output-length=12345").run(context -> {
+					this.model.chatOptions = OpenAiChatOptions.builder().model("test").build();
+					AgentEngine engine = context.getBean(AgentEngine.class);
+					engine.run(new AgentRun("shop", "test", "alice", "one", List.of(), "hi", List.of(), "high"),
+							this.channel);
+					OpenAiChatOptions options = (OpenAiChatOptions) this.model.prompts.get(0).getOptions();
+					assertThat(options.getModel()).isEqualTo("test");
+					assertThat(options.getMaxTokens()).isEqualTo(12345);
+					assertThat(options.getReasoningEffort()).isEqualTo("high");
+					assertThat(options.getReplayReasoningContent()).isTrue();
+
+					engine.run(new AgentRun("shop", "test", "alice", "one", List.of(), "hi", List.of()), this.channel);
+					OpenAiChatOptions plain = (OpenAiChatOptions) this.model.prompts.get(1).getOptions();
+					assertThat(plain.getReasoningEffort()).isNull();
+					assertThat(plain.getReplayReasoningContent()).isFalse();
+				});
+	}
+
+	@Test
+	void rejectsReasoningEffortWhenBuilderDoesNotSupportIt() {
+		configured().run(context -> assertThatThrownBy(() -> context.getBean(AgentEngine.class)
+				.run(new AgentRun("shop", "test", "alice", "one", List.of(), "hi", List.of(), "high"), this.channel))
+				.isInstanceOf(IllegalStateException.class));
+	}
+
+	@Test
+	void emitsReasoningEventsOnlyForMainRun() {
+		configured().run(context -> {
+			this.model.reasoning = List.of(ReasoningPart.of("thinking"), ReasoningPart.of(" more"));
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.reasoning).isEqualTo("thinking more");
+			assertThat(this.channel.events).contains("reasoning", "delta", "final");
+		});
+	}
+
 	@AgentTools
 	static class OrderTools {
 		final AtomicInteger calls = new AtomicInteger();
@@ -251,6 +349,8 @@ class AgentEngineTests {
 	static class ScriptedModel implements ChatModel {
 		final List<Prompt> prompts = new ArrayList<>();
 		final List<AssistantMessage> calls = new ArrayList<>();
+		ChatOptions chatOptions;
+		List<ReasoningPart> reasoning = List.of();
 
 		void call(String name, String args) {
 			var call = new AssistantMessage.ToolCall("id" + this.calls.size(), "function", name, args);
@@ -263,6 +363,11 @@ class AgentEngineTests {
 		}
 
 		@Override
+		public ChatOptions getOptions() {
+			return this.chatOptions == null ? ChatModel.super.getOptions() : this.chatOptions;
+		}
+
+		@Override
 		public ChatResponse call(Prompt prompt) {
 			throw new UnsupportedOperationException();
 		}
@@ -271,6 +376,10 @@ class AgentEngineTests {
 		public Flux<ChatResponse> stream(Prompt prompt) {
 			this.prompts.add(prompt);
 			AssistantMessage output = this.calls.isEmpty() ? new AssistantMessage("done") : this.calls.remove(0);
+			if (!this.reasoning.isEmpty()) {
+				output = AssistantMessage.builder().content(output.getText()).reasoning(this.reasoning)
+						.toolCalls(output.getToolCalls()).build();
+			}
 			return Flux.just(new ChatResponse(List.of(new Generation(output))));
 		}
 	}
@@ -279,12 +388,16 @@ class AgentEngineTests {
 		final List<String> events = new ArrayList<>();
 		boolean allow = true;
 		String answer;
+		String reasoning = "";
 
 		@Override
 		public void emit(String type, Map<String, Object> data) {
 			this.events.add(type);
 			if ("final".equals(type)) {
 				this.answer = (String) data.get("text");
+			}
+			if ("reasoning".equals(type)) {
+				this.reasoning += data.get("text");
 			}
 		}
 

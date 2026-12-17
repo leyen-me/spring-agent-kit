@@ -113,7 +113,9 @@
         const start = ++i;
         while (i < lines.length && !/^\x60{3}/.test(lines[i])) i++;
         const code = lines.slice(start, i).join('\n');
-        fragment.append(create('pre', code), copyButton(code));
+        const wrapper = create('div', null, 'code-block');
+        wrapper.append(create('pre', code), copyButton(code));
+        fragment.append(wrapper);
       } else if (line.includes('|') && /^\|?\s*:?-+:?\s*\|[-: |]+$/.test(lines[i+1])) {
         const wrapper = create('div', null, 'table');
         const table = create('table');
@@ -167,11 +169,14 @@
   document.documentElement.lang = zh ? 'zh-CN' : 'en';
   const labels = {
     toggle:['切换侧栏','Toggle sidebar'], newChat:['新建对话','New chat'], search:['搜索对话','Search chats'],
+    clearSearch:['清除搜索','Clear search'],
     filter:['筛选对话','Filter chats'], recent:['最近对话','Recent chats'], pinned:['已置顶','Pinned'],
     archived:['已归档','Archived'], more:['加载更多','Load more'], settings:['设置','Settings'],
     importChat:['导入对话','Import chat'], resize:['调整侧栏宽度','Resize sidebar'], agent:['助手','Agent'],
     rename:['重命名','Rename'], manage:['管理对话','Manage chat'], bottom:['回到底部','Scroll to bottom'],
     input:['有什么想聊的？','Message your assistant'], attach:['添加附件','Attach files'], model:['模型','Model'],
+    reasoning:['推理等级','Reasoning'], r_none:['不思考','Off'], r_minimal:['极低','Minimal'],
+    r_low:['低','Low'], r_medium:['中','Medium'], r_high:['高','High'], r_xhigh:['极高','Extra high'],
     mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'], pause:['暂停','Pause'],
     resume:['继续','Resume'], cancel:['停止','Stop'], send:['发送','Send'], close:['关闭','Close'],
     theme:['外观','Appearance'], auto:['跟随系统','System'], light:['浅色','Light'], dark:['深色','Dark'],
@@ -181,15 +186,17 @@
     copy:['复制','Copy'], copied:['已复制','Copied'], retry:['重试','Retry'], fork:['从此处分支','Branch here'],
     welcome:['今天想做点什么？','How can I help today?'], loading:['加载中…','Loading…'],
     failed:['操作失败，请重试','Request failed. Try again'], reconnect:['正在重新连接…','Reconnecting…'],
-    running:['进行中','Running'], waiting_user:['等待确认','Waiting'], paused:['已暂停','Paused'], error:['出错','Error'],
+    running:['运行中','Running'], waiting_user:['等待确认','Waiting'], paused:['已暂停','Paused'], error:['出错','Error'],
     cancelled:['已停止','Stopped'], done:['执行过程','Steps'], empty:['暂无对话','No chats yet'],
     queued:['排队中','Queued'], allow:['允许','Allow'], deny:['拒绝','Deny'], approve:['确认执行？','Allow this action?'],
     question:['回答问题','Answer'], permission:['需要授权','Approval required'], answer:['输入回答','Your answer'],
     usage:['输入 / 输出 / 缓存读取 / 缓存写入','Input / output / cache read / cache write'],
+    context:['上下文','Context'], thinking:['思考','Thinking'],
     compaction:['已压缩上下文','Context compressed'], plan:['计划','Plan'], succeeded:['已完成','Completed'],
     denied:['已拒绝','Denied'], timeout:['已超时','Timed out'], failure:['执行失败','Failed'],
     files:['最多 4 个文件，合计 5 MiB，仅限文本、Markdown、CSV、JSON、PNG、JPEG、WebP',
       'Up to 4 files, 5 MiB total. Text, Markdown, CSV, JSON, PNG, JPEG or WebP only'],
+    visionUnsupported:['当前模型不支持图片附件','The current model does not support image attachments'],
     disconnect:['连接中断，点击重新连接','Disconnected. Click to reconnect'],
     brainstorm:['一起头脑风暴','Brainstorm ideas'], write:['帮我润色文案','Improve my writing'], organize:['制定行动计划','Build a plan']
   };
@@ -201,10 +208,15 @@
     down:'M12 4v16m-7-7 7 7 7-7', up:'M12 20V4m-7 7 7-7 7 7', close:'M6 6l12 12M6 18 18 6',
     attach:'M8 12l7-7a4 4 0 1 1 6 6L12 20a6 6 0 0 1-8-9l9-9M8 12q-3 4 1 4l8-8',
     stop:'M6 6h12v12H6z', pause:'M8 5v14M16 5v14', resume:'M7 4v16l12-8z',
+    chevron:'M6 9l6 6 6-6', check:'M5 12l5 5L20 7',
+    copy:'M9 9h11v11H9zM5 15H4V4h11v1', fork:'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
+    ban:'M4.9 4.9l14.2 14.2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z',
+    clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+    spinner:'M12 3a9 9 0 0 1 9 9',
     brainstorm:'M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9M19 2v6m-3-3h6',
     write:'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4', organize:'M3 6l2 2 3-4m3 3h10M3 15l2 2 3-4m3 3h10'
   };
-  function icon(name) {
+  function icon(name, className) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const path = document.createElementNS(svg.namespaceURI, 'path');
     svg.setAttribute('viewBox','0 0 24 24');
@@ -214,8 +226,9 @@
     path.setAttribute('stroke-width','1.8');
     path.setAttribute('stroke-linecap','round');
     path.setAttribute('stroke-linejoin','round');
-    path.setAttribute('d',icons[name]);
+    path.setAttribute('d', icons[name] || icons.clock);
     svg.append(path);
+    if (className) for (const value of className.split(/\s+/)) if (value) svg.classList.add(value);
     return svg;
   }
   function label(node, key) {
@@ -261,11 +274,192 @@
     };
   }
   theme();
+
+  // Custom non-native select controls. The original <select> stays in the DOM as the
+  // hidden source of truth so programmatic value changes and 'change' events keep working.
+  const selectControllers = new WeakMap();
+  let openSelect = null;
+  let selectCounter = 0;
+  function closeSelects(except) {
+    if (openSelect && openSelect !== except) openSelect.close();
+  }
+  function enhanceSelect(select) {
+    if (selectControllers.has(select)) return selectControllers.get(select);
+    const id = 'sak-list-' + (++selectCounter);
+    const field = create('div', null, 'sak-select');
+    const trigger = create('button', null, 'sak-select-trigger');
+    trigger.type = 'button';
+    trigger.setAttribute('role','combobox');
+    trigger.setAttribute('aria-haspopup','listbox');
+    trigger.setAttribute('aria-expanded','false');
+    trigger.setAttribute('aria-controls', id);
+    const value = create('span', null, 'sak-select-value');
+    trigger.append(value, icon('chevron'));
+    const list = create('div', null, 'sak-select-list');
+    list.id = id;
+    list.setAttribute('role','listbox');
+    list.hidden = true;
+    const labelText = select.dataset.label ? t(select.dataset.label) : (select.getAttribute('aria-label') || '');
+    if (labelText) {
+      trigger.title = labelText;
+      trigger.setAttribute('aria-label', labelText);
+    }
+    select.classList.add('sak-native-select');
+    select.setAttribute('tabindex', '-1');
+    select.setAttribute('aria-hidden', 'true');
+    field.append(trigger, list);
+    select.before(field);
+    let options = [];
+    let active = 0;
+    let typeahead = '';
+    let typeTimer;
+    const controller = {sync, close};
+    selectControllers.set(select, controller);
+
+    function selectedOption() {
+      return Array.from(select.options).find(option => option.value === select.value)
+        || select.options[Math.max(0, Math.min(select.options.length - 1, select.selectedIndex))];
+    }
+    function sync() {
+      field.hidden = select.hidden;
+      trigger.disabled = select.disabled;
+      trigger.setAttribute('aria-disabled', String(!!select.disabled));
+      if (select.hidden || select.disabled) close();
+      const selected = selectedOption();
+      const text = selected ? selected.textContent : '';
+      value.textContent = text;
+      const title = (labelText ? labelText + ': ' : '') + text;
+      trigger.title = title;
+      trigger.setAttribute('aria-label', labelText || text);
+      if (!list.hidden) {
+        const current = Array.from(select.options).findIndex(option => option.value === select.value);
+        if (active < 0 || active >= select.options.length) active = Math.max(0, current);
+        buildList();
+        positionList();
+      }
+    }
+    function buildList() {
+      options = Array.from(select.options);
+      const current = options.findIndex(option => option.value === select.value);
+      if (active < 0 || active >= options.length) active = Math.max(0, current);
+      list.replaceChildren(...options.map((option, index) => {
+        const item = create('div', null, 'sak-select-option');
+        item.id = id + '-' + index;
+        item.setAttribute('role','option');
+        item.setAttribute('aria-selected', String(option.value === select.value));
+        item.dataset.value = option.value;
+        item.append(create('span', option.textContent));
+        if (option.value === select.value) item.append(icon('check'));
+        item.classList.toggle('active', index === active);
+        item.onpointerdown = event => { event.preventDefault(); event.stopPropagation(); };
+        item.onmouseenter = () => setActive(index, false);
+        item.onclick = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          choose(index);
+        };
+        return item;
+      }));
+      trigger.setAttribute('aria-activedescendant', active >= 0 ? id + '-' + active : '');
+    }
+    function setActive(index, scroll) {
+      if (!options.length) return;
+      active = Math.max(0, Math.min(options.length - 1, index));
+      Array.from(list.children).forEach((node, i) => node.classList.toggle('active', i === active));
+      trigger.setAttribute('aria-activedescendant', id + '-' + active);
+      if (scroll) list.children[active]?.scrollIntoView({block:'nearest'});
+    }
+    function positionList() {
+      const rect = trigger.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      const width = Math.min(Math.max(rect.width, listRect.width), Math.max(120, innerWidth - 16));
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, innerWidth - width - 8));
+      let top = rect.bottom + 6;
+      if (top + listRect.height > innerHeight - 8 && rect.top - listRect.height - 6 > 8) {
+        top = rect.top - listRect.height - 6;
+      }
+      list.style.width = width + 'px';
+      list.style.left = left + 'px';
+      list.style.top = Math.max(8, top) + 'px';
+    }
+    function open() {
+      if (trigger.disabled || select.hidden) return;
+      closeSelects(controller);
+      options = Array.from(select.options);
+      active = Math.max(0, options.findIndex(option => option.value === select.value));
+      buildList();
+      list.hidden = false;
+      trigger.setAttribute('aria-expanded','true');
+      openSelect = controller;
+      positionList();
+      list.children[active]?.scrollIntoView({block:'nearest'});
+    }
+    function close() {
+      if (list.hidden) return;
+      list.hidden = true;
+      trigger.setAttribute('aria-expanded','false');
+      trigger.removeAttribute('aria-activedescendant');
+      if (openSelect === controller) openSelect = null;
+    }
+    function choose(index) {
+      const option = options[index] || select.options[index];
+      if (!option) return;
+      const changed = select.value !== option.value;
+      select.value = option.value;
+      close();
+      trigger.focus();
+      if (changed) select.dispatchEvent(new Event('change', {bubbles:true}));
+      sync();
+    }
+    trigger.onclick = () => { if (list.hidden) open(); else close(); };
+    trigger.onkeydown = event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        if (list.hidden) { open(); return; }
+        setActive(active + (event.key === 'ArrowDown' ? 1 : -1), true);
+      } else if (event.key === 'Home' || event.key === 'End') {
+        if (!list.hidden) { event.preventDefault(); setActive(event.key === 'Home' ? 0 : options.length - 1, true); }
+      } else if (event.key === 'Enter' || event.key === ' ') {
+        if (!list.hidden) { event.preventDefault(); choose(active); }
+      } else if (event.key === 'Escape') {
+        if (!list.hidden) { event.preventDefault(); event.stopPropagation(); close(); }
+      } else if (event.key === 'Tab') {
+        close();
+      } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        typeahead += event.key.toLowerCase();
+        clearTimeout(typeTimer);
+        typeTimer = setTimeout(() => { typeahead = ''; }, 600);
+        if (list.hidden) open();
+        const match = options.findIndex(option => option.textContent.toLowerCase().startsWith(typeahead));
+        if (match >= 0) setActive(match, true);
+      }
+    };
+    const observer = new MutationObserver(sync);
+    observer.observe(select, {attributes:true, attributeFilter:['hidden','disabled'], childList:true, subtree:true, characterData:true});
+    select.addEventListener('change', sync);
+    sync();
+    return controller;
+  }
+  function syncSelect(select) {
+    if (!select) return;
+    selectControllers.get(select)?.sync();
+  }
+  app.querySelectorAll('select').forEach(enhanceSelect);
+  document.addEventListener('pointerdown', event => {
+    if (openSelect && !event.target.closest?.('.sak-select')) closeSelects(null);
+  }, true);
+  document.addEventListener('scroll', event => {
+    if (openSelect && !event.target.closest?.('.sak-select-list')) closeSelects(null);
+  }, true);
+  window.addEventListener('resize', () => closeSelects(null));
+  app.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('close', () => closeSelects(null)));
+
   el('settings').onclick = () => el('preferences').showModal();
   app.querySelectorAll('dialog header button').forEach(button => button.onclick = () => button.closest('dialog').close());
   const mobile = matchMedia('(max-width:760px)');
   function sidebar(open) {
     app.classList.toggle('closed', !open);
+    el('sidebar').inert = !open;
     el('shade').hidden = !open || !mobile.matches;
     main.inert = open && mobile.matches;
   }
@@ -288,6 +482,45 @@
     if (['ArrowLeft','ArrowRight'].includes(event.key)) width(el('sidebar').offsetWidth + (event.key === 'ArrowLeft' ? -10 : 10));
   };
 
+  const defaultMetadata = () => ({id:'', reasoningLevels:['none'], contextLength:256000, outputLength:32000, vision:false});
+  function normalizeMetadata(meta, id) {
+    const levels = Array.isArray(meta?.reasoningLevels)
+      ? meta.reasoningLevels.filter(level => typeof level === 'string' && level) : [];
+    const contextLength = Number(meta?.contextLength);
+    const outputLength = Number(meta?.outputLength);
+    return {
+      id: typeof meta?.id === 'string' && meta.id ? meta.id : (id || ''),
+      reasoningLevels: levels.length ? levels : ['none'],
+      contextLength: Number.isFinite(contextLength) && contextLength > 0 ? contextLength : 256000,
+      outputLength: Number.isFinite(outputLength) && outputLength > 0 ? outputLength : 32000,
+      vision: meta?.vision === true
+    };
+  }
+  function normalizeAgent(agent) {
+    const modelList = Array.isArray(agent?.models)
+      ? agent.models.filter(model => typeof model === 'string' && model) : [];
+    const defaultModel = typeof agent?.defaultModel === 'string' && agent.defaultModel
+      ? agent.defaultModel : (modelList[0] || '');
+    const modelMetadata = {};
+    const source = agent?.modelMetadata && typeof agent.modelMetadata === 'object' ? agent.modelMetadata : {};
+    for (const [id, meta] of Object.entries(source)) modelMetadata[id] = normalizeMetadata(meta, id);
+    return {
+      id: agent?.id,
+      name: typeof agent?.name === 'string' && agent.name ? agent.name : String(agent?.id ?? ''),
+      models: modelList,
+      defaultModel,
+      modelMetadata
+    };
+  }
+  function normalizeSession(item) {
+    if (!item || typeof item !== 'object') return item;
+    return {
+      ...item,
+      model: typeof item.model === 'string' ? item.model : '',
+      reasoningLevel: typeof item.reasoningLevel === 'string' && item.reasoningLevel ? item.reasoningLevel : 'none'
+    };
+  }
+
   let agents = [];
   let session = null;
   let stream;
@@ -298,7 +531,11 @@
   let listVersion = 0;
   const turns = new Map();
   const queued = new Map();
-  let usage;
+  let usage = [0,0,0,0];
+  let lastUsage = null;
+  let preferredReasoning = 'none';
+  let reasoning = 'none';
+  let reasoningQueue = Promise.resolve();
   const sessionPath = () => '/sessions/' + encodeURIComponent(session.id);
 
   async function request(path, body, method = body ? 'POST' : 'GET') {
@@ -329,12 +566,38 @@
     node.onclick = () => perform(action);
     return node;
   }
-  function copyButton(text) {
-    const node = button(t('copy'), async () => {
-      await navigator.clipboard.writeText(text);
-      node.textContent = t('copied');
-      setTimeout(() => node.textContent = t('copy'), 1800);
-    });
+  function iconButton(name, key, action, className) {
+    const node = create('button', null, 'icon-btn' + (className ? ' ' + className : ''));
+    node.type = 'button';
+    const paint = (iconName, labelKey) => {
+      node.replaceChildren(icon(iconName));
+      node.title = t(labelKey);
+      node.setAttribute('aria-label', t(labelKey));
+    };
+    paint(name, key);
+    node.onclick = () => action(node);
+    return node;
+  }
+  function copyButton(text, extraClass = 'code-copy') {
+    const node = create('button', null, 'icon-btn' + (extraClass ? ' ' + extraClass : ''));
+    node.type = 'button';
+    let timer;
+    function paint(copied) {
+      const key = copied ? 'copied' : 'copy';
+      node.replaceChildren(icon(copied ? 'check' : 'copy'));
+      node.title = t(key);
+      node.setAttribute('aria-label', t(key));
+      node.classList.toggle('copied', copied);
+    }
+    paint(false);
+    node.onclick = async event => {
+      event?.preventDefault?.();
+      try { await navigator.clipboard.writeText(text); }
+      catch { notice(t('failed'), true); return; }
+      paint(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => paint(false), 1800);
+    };
     return node;
   }
 
@@ -366,19 +629,189 @@
     }
   }
   let searchTimer;
-  el('query').oninput = () => {
+  const queryInput = el('query');
+  const clearQuery = el('clear-query');
+  function syncQueryClear() {
+    if (clearQuery) clearQuery.hidden = !queryInput.value;
+  }
+  queryInput.oninput = () => {
+    syncQueryClear();
     clearTimeout(searchTimer);
     searchTimer = setTimeout(list, 250);
   };
+  if (clearQuery) {
+    clearQuery.onclick = () => {
+      queryInput.value = '';
+      syncQueryClear();
+      list();
+      queryInput.focus();
+    };
+  }
+  syncQueryClear();
   el('more').onclick = () => list(false);
   el('filter').onchange = () => list();
 
-  function models() {
-    const options = agents.find(agent => agent.id === el('agents').value)?.models || [];
-    el('models').replaceChildren(...options.map(model => new Option(model, model)));
-    el('models').hidden = !options.length;
+  function currentAgent() {
+    const id = el('agents').value;
+    return agents.find(agent => agent.id === id) || null;
   }
-  el('agents').onchange = models;
+  function currentModel() {
+    const agent = currentAgent();
+    if (!agent) return '';
+    if (agent.models.length) {
+      const value = el('models').value;
+      if (value && agent.models.includes(value)) return value;
+      return agent.defaultModel || agent.models[0] || '';
+    }
+    if (session && typeof session.model === 'string' && session.model) return session.model;
+    return agent.defaultModel || '';
+  }
+  function currentMetadata() {
+    const agent = currentAgent();
+    const model = currentModel();
+    if (!agent) return normalizeMetadata(null, model);
+    return agent.modelMetadata[model] || agent.modelMetadata[agent.defaultModel] || normalizeMetadata(null, model);
+  }
+  function models(selected) {
+    const agent = currentAgent();
+    const options = agent?.models || [];
+    const select = el('models');
+    const requested = selected !== undefined ? selected : select.value;
+    const next = options.includes(requested) ? requested
+      : (agent && options.includes(agent.defaultModel)) ? agent.defaultModel : (options[0] || '');
+    select.replaceChildren(...options.map(model => new Option(model, model)));
+    select.value = next;
+    select.hidden = !options.length;
+    syncSelect(select);
+  }
+  function reasoningLabel(level) {
+    const key = 'r_' + level;
+    return labels[key] ? t(key) : String(level);
+  }
+  function clampReasoning(level, levels = currentMetadata().reasoningLevels) {
+    if (typeof level === 'string' && levels.includes(level)) return level;
+    return levels.includes('none') ? 'none' : (levels[0] || 'none');
+  }
+  function newSessionReasoning(levels) {
+    if (levels.includes(preferredReasoning)) return preferredReasoning;
+    return levels.includes('none') ? 'none' : (levels[0] || 'none');
+  }
+  function renderReasoning() {
+    const select = el('reasoning');
+    const levels = currentMetadata().reasoningLevels;
+    reasoning = levels.includes(reasoning) ? reasoning : clampReasoning(reasoning, levels);
+    select.replaceChildren(...levels.map(level => new Option(reasoningLabel(level), level)));
+    select.value = reasoning;
+    select.hidden = levels.length <= 1;
+    select.title = t('reasoning');
+    syncSelect(select);
+  }
+  function reconcileReasoning({patchSession = false} = {}) {
+    const levels = currentMetadata().reasoningLevels;
+    const before = reasoning;
+    if (!levels.includes(reasoning)) {
+      reasoning = session ? clampReasoning('none', levels) : newSessionReasoning(levels);
+    }
+    renderReasoning();
+    if (patchSession && session && before !== reasoning) {
+      session.reasoningLevel = reasoning;
+      saveReasoning(reasoning);
+    }
+    updateVision();
+    updateUsage();
+  }
+  function saveReasoning(level) {
+    if (!session) return;
+    const id = session.id;
+    reasoningQueue = reasoningQueue.then(async () => {
+      try {
+        const updated = await request('/sessions/' + encodeURIComponent(id), {reasoningLevel: level}, 'PATCH');
+        preferredReasoning = level;
+        if (session && session.id === id) {
+          const merged = updated && typeof updated === 'object' ? {...session, ...updated} : {...session, reasoningLevel: level};
+          session = normalizeSession({
+            ...merged,
+            model: session.model || merged.model || '',
+            reasoningLevel: typeof merged.reasoningLevel === 'string' ? merged.reasoningLevel : level
+          });
+        }
+      } catch (error) {
+        if (session && session.id === id) notice(error.message || t('failed'), true);
+      }
+    });
+  }
+  const baseFormats = {md:'text/markdown',txt:'text/plain',csv:'text/csv',json:'application/json'};
+  const imageFormats = {jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',png:'image/png'};
+  const pdfEnabled = app.dataset.pdf === 'true';
+  if (pdfEnabled) labels.files = labels.files.map(value => value + ' / PDF');
+  const extension = name => {
+    const value = String(name);
+    const index = value.lastIndexOf('.');
+    return index >= 0 ? value.slice(index + 1).toLowerCase() : '';
+  };
+  function formats() {
+    return Object.assign({}, baseFormats, pdfEnabled ? {pdf:'application/pdf'} : {},
+      currentMetadata().vision ? imageFormats : {});
+  }
+  const mime = file => formats()[extension(file.name)];
+  function updateVision() {
+    const extensions = ['txt','csv','md','json'];
+    if (currentMetadata().vision) extensions.push('png','jpeg','jpg','webp');
+    if (pdfEnabled) extensions.push('pdf');
+    el('upload').accept = extensions.map(value => '.' + value).join(',');
+  }
+  function formatCompact(value) {
+    if (!Number.isFinite(value) || value <= 0) return '0';
+    if (value >= 1e6) {
+      const scaled = value / 1e6;
+      const digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+      return scaled.toFixed(digits).replace(/\.?0+$/, '') + 'M';
+    }
+    if (value >= 1e3) {
+      const scaled = value / 1e3;
+      const digits = scaled >= 100 ? 0 : scaled >= 10 ? 1 : 2;
+      return scaled.toFixed(digits).replace(/\.?0+$/, '') + 'K';
+    }
+    return String(Math.round(value));
+  }
+  function updateUsage() {
+    const node = el('usage');
+    if (!node) return;
+    if (!lastUsage) {
+      node.textContent = '';
+      node.title = '';
+      node.classList.remove('warn');
+      return;
+    }
+    const limit = currentMetadata().contextLength;
+    const used = Number(lastUsage.input || 0) + Number(lastUsage.output || 0);
+    const percent = limit > 0 ? Math.max(0, Math.round(used / limit * 100)) : 0;
+    node.textContent = formatCompact(used) + ' / ' + formatCompact(limit) + ' (' + percent + '%)';
+    node.title = t('context') + ' ' + node.textContent + ' · ' + t('usage') + ' ' + usage.join(' / ');
+    node.classList.toggle('warn', percent >= 80);
+  }
+  el('agents').onchange = () => {
+    models();
+    reconcileReasoning({patchSession: !!session});
+  };
+  el('models').onchange = () => {
+    reconcileReasoning({patchSession: !!session});
+  };
+  el('reasoning').onchange = () => {
+    const select = el('reasoning');
+    const levels = currentMetadata().reasoningLevels;
+    const value = select.value;
+    if (!levels.includes(value)) { renderReasoning(); return; }
+    if (reasoning === value) return;
+    reasoning = value;
+    preferredReasoning = value;
+    if (session) {
+      session.reasoningLevel = value;
+      saveReasoning(value);
+    }
+    updateUsage();
+  };
+
   function controls() {
     const paused = status === 'paused';
     const running = ['running','waiting_user','paused'].includes(status);
@@ -392,37 +825,54 @@
     el('mode').disabled = files.length > 0;
     el('agents').disabled = busy || !!session;
     el('sak-send').disabled = busy || !input.value.trim() || !agents.length;
-    for (const id of ['cancel','pause','attach','models','new','quick','manage','title','import']) el(id).disabled = busy;
+    for (const id of ['cancel','pause','attach','models','reasoning','new','quick','manage','title','import']) el(id).disabled = busy;
+    for (const id of ['agents','models','reasoning','mode']) syncSelect(el(id));
     input.readOnly = busy;
     el('interaction').inert = busy;
   }
   function select(item, preserve = false) {
     stream?.close();
     stream = null;
-    session = item;
+    session = normalizeSession(item);
     turns.clear();
     queued.clear();
     el('queued').replaceChildren();
     usage = [0,0,0,0];
-    el('usage').textContent = '';
-    el('usage').title = '';
+    lastUsage = null;
+    updateUsage();
     messages.replaceChildren();
     el('interaction').hidden = true;
-    status = item?.status || '';
+    status = session?.status || '';
     if (!preserve) {
       files = [];
       input.value = '';
       input.oninput();
       renderFiles();
     }
-    main.classList.toggle('empty', !item);
-    history.replaceState(null, '', location.pathname + location.search + (item ? '#' + encodeURIComponent(item.id) : ''));
+    main.classList.toggle('empty', !session);
+    history.replaceState(null, '', location.pathname + location.search + (session ? '#' + encodeURIComponent(session.id) : ''));
     if (mobile.matches) sidebar(false);
-    el('title').textContent = item?.title || '';
-    if (item) {
-      el('agents').value = item.agentId;
-      models();
+    el('title').textContent = session?.title || '';
+    if (session) {
+      if (session.agentId && agents.some(agent => agent.id === session.agentId)) {
+        el('agents').value = session.agentId;
+        syncSelect(el('agents'));
+      }
+      models(session.model);
+      const restored = session.reasoningLevel || 'none';
+      reasoning = restored;
+      renderReasoning();
+      session.reasoningLevel = reasoning;
+      if (reasoning === restored) preferredReasoning = reasoning;
+      updateVision();
+      updateUsage();
       subscribe();
+    } else {
+      models();
+      reasoning = newSessionReasoning(currentMetadata().reasoningLevels);
+      renderReasoning();
+      updateVision();
+      updateUsage();
     }
     controls();
     list();
@@ -465,16 +915,75 @@
     const details = create('details', null, 'process');
     details.open = true;
     const summary = create('summary', t('running') + '…');
-    const steps = create('div');
+    const steps = create('div', null, 'timeline');
     const prose = create('div', '', 'prose');
-    const actions = create('div', '', 'controls');
-    const turn = {article,details,summary,steps,prose,actions,text:'',tools:new Map(),manual:false};
-    summary.onclick = () => turn.manual = true;
+    const actions = create('div', '', 'controls message-actions');
+    const turn = {article,details,summary,steps,prose,actions,text:'',tools:new Map(),manual:false,current:null};
+    summary.onclick = () => { turn.manual = true; };
     details.append(summary, steps);
     article.append(create('div', text, 'user'), details, prose, actions);
     messages.append(article);
     turns.set(id, turn);
     return turn;
+  }
+  function contentBlock(turn) {
+    const block = create('div', null, 'content-block');
+    block._text = '';
+    turn.steps.append(block);
+    turn.current = {type:'content', node:block};
+    return block;
+  }
+  function reasoningBlock(turn) {
+    const block = create('div', null, 'reasoning-block');
+    const header = create('span', null, 'reasoning-label');
+    header.append(icon('brainstorm'), create('span', t('thinking')));
+    const body = create('span', null, 'reasoning-text');
+    block.append(header, body);
+    block._text = '';
+    block._body = body;
+    turn.steps.append(block);
+    turn.current = {type:'reasoning', node:block};
+    return block;
+  }
+  function trimFinal(turn, finalText) {
+    if (!finalText) return;
+    const children = Array.from(turn.steps.children);
+    const tail = [];
+    for (let i = children.length - 1; i >= 0; i--) {
+      if (children[i].classList.contains('content-block')) tail.unshift(children[i]);
+      else break;
+    }
+    if (!tail.length) return;
+    const combined = tail.map(node => node._text || '').join('');
+    if (!combined) return;
+    if (finalText.endsWith(combined)) {
+      tail.forEach(node => node.remove());
+    } else if (combined.endsWith(finalText)) {
+      let remove = finalText.length;
+      for (let i = tail.length - 1; i >= 0 && remove > 0; i--) {
+        const node = tail[i];
+        const text = node._text || '';
+        if (remove >= text.length) {
+          remove -= text.length;
+          node.remove();
+        } else {
+          node._text = text.slice(0, text.length - remove);
+          remove = 0;
+          markdown(node, node._text);
+        }
+      }
+    }
+  }
+  function renderTool(row, data) {
+    const status = typeof data?.status === 'string' && data.status ? data.status : 'running';
+    const key = status === 'failed' ? 'failure' : status;
+    const labelText = labels[key] ? t(key) : status;
+    const iconName = {running:'spinner', succeeded:'check', failed:'close', denied:'ban', cancelled:'stop', timeout:'clock'}[status] || 'clock';
+    const statusIcon = icon(iconName, 'tool-status status-' + status + (status === 'running' ? ' spin' : ''));
+    const name = typeof data?.name === 'string' ? data.name : '';
+    row.dataset.status = status;
+    row.replaceChildren(statusIcon, create('span', name + ' · ' + labelText));
+    row.title = name + ' · ' + labelText;
   }
   function interaction(type, data) {
     const panel = el('interaction');
@@ -497,6 +1006,8 @@
     }
   }
   let refresh;
+  const BREAK_EVENTS = new Set(['tool','task','plan','steered','compaction','permission','question',
+    'paused','resumed','answered','final','done','error','cancelled']);
   function receive({type, data, turnId}) {
     const follow = el('bottom').hidden;
     if (type === 'queued') queued.set(turnId, data.text);
@@ -512,72 +1023,110 @@
     }
     if (type === 'user') {
       newTurn(turnId, data.text);
-      if (data.model) el('models').value = data.model;
+      if (data.model && currentAgent()?.models.includes(data.model)) {
+        el('models').value = data.model;
+        syncSelect(el('models'));
+        reasoning = clampReasoning(reasoning, currentMetadata().reasoningLevels);
+        renderReasoning();
+        updateVision();
+        updateUsage();
+      }
       status = 'running';
     }
     const turn = turns.get(type === 'steered' ? data.parentId : turnId);
     if (!turn) return;
     const {details,summary,steps,prose,actions} = turn;
+    if (BREAK_EVENTS.has(type)) turn.current = null;
     switch (type) {
-      case 'delta':
-        turn.text += data.text;
-        if (!turn.frame) turn.frame = requestAnimationFrame(() => {
-          turn.frame = null;
-          if (prose.isConnected) {
-            markdown(prose, turn.text);
-            if (el('bottom').hidden) bottom();
-          }
-        });
+      case 'delta': {
+        const text = typeof data?.text === 'string' ? data.text : '';
+        turn.text += text;
+        let block = turn.current?.type === 'content' ? turn.current.node : null;
+        if (!block) block = contentBlock(turn);
+        block._text += text;
+        markdown(block, block._text);
+        if (follow) bottom();
         return;
-      case 'final':
-        if (turn.text && turn.text !== data.text && turn.text.endsWith(data.text)) {
-          steps.append(create('p', turn.text.slice(0, turn.text.length - data.text.length)));
-        }
-        turn.text = data.text;
-        markdown(prose, turn.text);
+      }
+      case 'reasoning': {
+        const text = typeof data?.text === 'string' ? data.text : '';
+        if (!text) return;
+        let block = turn.current?.type === 'reasoning' ? turn.current.node : null;
+        if (!block) block = reasoningBlock(turn);
+        block._text += text;
+        block._body.textContent = block._text;
+        if (follow) bottom();
+        return;
+      }
+      case 'final': {
+        const text = typeof data?.text === 'string' ? data.text : turn.text;
+        turn.text = text;
+        turn.current = null;
+        markdown(prose, text);
+        trimFinal(turn, text);
         break;
-      case 'usage':
-        ['input','output','cacheRead','cacheWrite'].forEach((key, index) => usage[index] += Number(data[key] || 0));
-        el('usage').textContent = (usage[0]+usage[1]).toLocaleString() + ' tokens';
-        el('usage').title = t('usage') + ' · ' + usage.join(' / ');
+      }
+      case 'usage': {
+        const next = {
+          input:Number(data?.input || 0), output:Number(data?.output || 0),
+          cacheRead:Number(data?.cacheRead || 0), cacheWrite:Number(data?.cacheWrite || 0)
+        };
+        lastUsage = next;
+        usage[0] += next.input;
+        usage[1] += next.output;
+        usage[2] += next.cacheRead;
+        usage[3] += next.cacheWrite;
+        updateUsage();
         break;
+      }
       case 'task': case 'tool': {
         if (!turn.tools.has(data.id)) {
-          const row = create('div');
+          const row = create('div', null, 'tool-row');
           turn.tools.set(data.id, row);
           steps.append(row);
         }
-        turn.tools.get(data.id).textContent = data.name + ' · ' + t(data.status === 'failed' ? 'failure' : data.status);
+        renderTool(turn.tools.get(data.id), data);
         break;
       }
-      case 'compaction': steps.append(create('div', t(type) + ' · ' + data.before + ' → ' + data.after)); break;
-      case 'plan': case 'steered': steps.append(create('p', data.text)); break;
+      case 'compaction':
+        steps.append(create('div', t(type) + ' · ' + data.before + ' → ' + data.after));
+        break;
+      case 'plan': case 'steered':
+        steps.append(create('p', data.text));
+        break;
       case 'permission': case 'question':
         status = 'waiting_user';
         summary.textContent = t(status);
         steps.append(create('div', data.question || data.name));
         interaction(type, data);
         break;
-      case 'paused': status = 'paused'; summary.textContent = t(status); break;
+      case 'paused':
+        status = 'paused';
+        summary.textContent = t(status);
+        break;
       case 'answered': case 'resumed':
         el('interaction').hidden = true;
         status = 'running';
         summary.textContent = t(status) + '…';
         break;
-      case 'done': case 'error': case 'cancelled':
+      case 'done': case 'error': case 'cancelled': {
         status = 'idle';
         el('interaction').hidden = true;
         summary.textContent = t(type);
         if (!turn.manual) details.open = el('expand').checked;
         if (type === 'done') {
-          turn.text = data.text || turn.text;
-          markdown(prose, turn.text);
-          if (!steps.childNodes.length) details.hidden = true;
-          actions.append(copyButton(turn.text), button(t('fork'), async () => {
-            select(await request(sessionPath() + '/fork', {turnId}));
-          }));
+          const text = (typeof data?.text === 'string' && data.text) ? data.text : turn.text;
+          turn.text = text;
+          turn.current = null;
+          markdown(prose, text);
+          trimFinal(turn, text);
+          details.hidden = !steps.childNodes.length;
+          actions.replaceChildren(copyButton(text, 'msg-action'),
+            iconButton('fork', 'fork', () => perform(async () => {
+              select(await request(sessionPath() + '/fork', {turnId}));
+            }), 'msg-action'));
         } else {
-          actions.append(create('span', type === 'cancelled' ? t(type) : data.text || t(type), 'error'));
+          actions.append(create('span', type === 'cancelled' ? t(type) : data?.text || t(type), 'error'));
         }
         if (type !== 'done') {
           const retry = button(t('retry'), () => request(sessionPath() + '/retry', {}));
@@ -585,6 +1134,7 @@
           actions.append(retry);
         }
         break;
+      }
     }
     if (follow) bottom();
     if (['user','done','error','cancelled','paused','resumed','question','permission','answered'].includes(type)) {
@@ -595,7 +1145,8 @@
   }
 
   async function change(patch) {
-    session = await request(sessionPath(), patch, 'PATCH');
+    const updated = await request(sessionPath(), patch, 'PATCH');
+    session = normalizeSession({...session, ...(updated && typeof updated === 'object' ? updated : {})});
     el('title').textContent = session.title;
     el('actions').close();
     await list();
@@ -632,14 +1183,6 @@
   el('pause').onclick = () => perform(() => request(sessionPath() + (status === 'paused' ? '/resume' : '/pause'), {}));
   el('cancel').onclick = () => perform(() => request(sessionPath() + '/cancel', {}));
 
-  const formats = {md:'text/markdown',txt:'text/plain',csv:'text/csv',json:'application/json',
-    jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',png:'image/png'};
-  if (app.dataset.pdf === 'true') {
-    formats.pdf = 'application/pdf';
-    el('upload').accept += ',.pdf';
-    labels.files = labels.files.map(value => value + ' / PDF');
-  }
-  const mime = file => formats[file.name.split('.').pop().toLowerCase()];
   function attachment(file) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -664,9 +1207,16 @@
   }
   el('attach').onclick = () => el('upload').click();
   el('upload').onchange = event => {
-    const next = files.concat(Array.from(event.target.files));
+    const selected = Array.from(event.target.files || []);
     event.target.value = '';
-    if (next.length > 4 || next.some(file => !file.size || !Object.hasOwn(formats,file.name.split('.').pop().toLowerCase()))
+    if (!selected.length) return;
+    if (!currentMetadata().vision && selected.some(file => Object.hasOwn(imageFormats, extension(file.name)))) {
+      notice(t('visionUnsupported'), true);
+      return;
+    }
+    const next = files.concat(selected);
+    const allowed = formats();
+    if (next.length > 4 || next.some(file => !file.size || !Object.hasOwn(allowed, extension(file.name)))
       || next.reduce((sum,file) => sum + file.size,0) > 5 * 1024 * 1024) return notice(t('files'), true);
     notice();
     files = next;
@@ -681,18 +1231,25 @@
     perform(async () => {
       const model = el('models').value;
       const mode = el('mode').value;
+      const level = reasoning;
       const attachments = await Promise.all(files.map(attachment));
       if (!session) {
         const title = [...message].slice(0, 56).join('');
-        select(await request('/sessions', {agentId:el('agents').value,title}), true);
-        el('models').value = model;
+        const created = normalizeSession(await request('/sessions', {
+          title, agentId:el('agents').value, model, reasoningLevel:level
+        }));
+        preferredReasoning = level;
+        created.model = created.model || model;
+        created.reasoningLevel = created.reasoningLevel || level;
+        select(created, true);
       }
-      const payload = {message,model,mode,attachments};
+      const payload = {message, model, mode, attachments, reasoningLevel:reasoning};
       const fingerprint = JSON.stringify([session.id,payload]);
       if (pending?.fingerprint !== fingerprint) {
         pending = {fingerprint,id:crypto.getRandomValues(new Uint32Array(4)).join('-')};
       }
-      await request(sessionPath() + '/messages', {...payload,clientMessageId:pending.id});
+      await request(sessionPath() + '/messages', {...payload, clientMessageId:pending.id});
+      preferredReasoning = reasoning;
       pending = null;
       files = [];
       input.value = '';
@@ -710,11 +1267,24 @@
   async function initialize() {
     notice(t('loading'));
     try {
-      agents = await request('/agents');
-      if (!agents.length) throw new Error(t('failed'));
-      el('agents').replaceChildren(...agents.map(agent => new Option(agent.name,agent.id)));
+      const result = await request('/agents');
+      if (!Array.isArray(result) || !result.length) throw new Error(t('failed'));
+      agents = result.map(normalizeAgent);
+      try {
+        const prefs = await request('/preferences');
+        if (prefs && typeof prefs.reasoningLevel === 'string' && prefs.reasoningLevel) {
+          preferredReasoning = prefs.reasoningLevel;
+        }
+      } catch {
+        preferredReasoning = 'none';
+      }
+      el('agents').replaceChildren(...agents.map(agent => new Option(agent.name, agent.id)));
       el('agents').hidden = agents.length < 2;
+      syncSelect(el('agents'));
       models();
+      reasoning = 'none';
+      renderReasoning();
+      updateVision();
       const id = location.hash.slice(1);
       const item = /^[a-f0-9-]{36}$/i.test(id) ? await request('/sessions/' + id) : null;
       select(item);
