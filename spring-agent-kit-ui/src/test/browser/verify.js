@@ -34,6 +34,33 @@
   assert(!byId('reasoning').previousElementSibling.hidden, 'Reasoning custom trigger should be visible');
   assert(!byId('upload').accept.includes('.png'), 'Non-vision model must not accept images');
   assert(byId('upload').accept.includes('.txt'), 'Text attachments should remain accepted');
+  for (const id of ['expand','confirm']) {
+    if (byId(id).checked) byId(id).click();
+  }
+  const query = byId('query');
+  if (mobile) byId('show-nav').click();
+  query.focus();
+  const queryStyle = getComputedStyle(query);
+  assert(queryStyle.borderTopWidth === '0px' && queryStyle.borderRightWidth === '0px'
+    && queryStyle.borderBottomWidth === '0px' && queryStyle.borderLeftWidth === '0px',
+    'Search input should not render a native border');
+  assert(queryStyle.outlineStyle === 'none' || queryStyle.outlineWidth === '0px',
+    'Search input should not render a native outline');
+  assert(queryStyle.appearance === 'none' || queryStyle.webkitAppearance === 'none',
+    'Search input should disable native appearance');
+  assert(getComputedStyle(query.closest('.search')).boxShadow !== 'none',
+    'Search wrapper should show the focus ring');
+  query.blur();
+  query.value = 'abc';
+  query.dispatchEvent(new Event('input'));
+  assert(!byId('clear-query').hidden, 'Search clear button should appear with a query');
+  byId('clear-query').click();
+  assert(query.value === '' && byId('clear-query').hidden, 'Search clear button should clear the query');
+  query.blur();
+  if (mobile) byId('hide-nav').click();
+  const mainHeader = document.querySelector('main>header');
+  const headerBorder = getComputedStyle(mainHeader).borderBottom;
+  assert(headerBorder.startsWith('1px solid'), 'Main header should have a bottom divider');
   assert(!byId('pause') && !byId('cancel'), 'Separate pause and cancel buttons should be removed');
   assert(byId('sak-send').disabled && byId('sak-send').dataset.action === 'send', 'Idle empty send should be disabled');
 
@@ -223,6 +250,21 @@
   }
 
   byId('settings').click();
+  const expandBox = byId('expand');
+  const confirmBox = byId('confirm');
+  const boxStyle = getComputedStyle(expandBox);
+  assert(boxStyle.appearance === 'none' || boxStyle.webkitAppearance === 'none',
+    'Settings checkboxes should use custom appearance');
+  assert(getComputedStyle(confirmBox).appearance === 'none' || getComputedStyle(confirmBox).webkitAppearance === 'none',
+    'Confirm checkbox should use custom appearance');
+  const offTrack = boxStyle.backgroundImage;
+  const beforeChecked = expandBox.checked;
+  expandBox.click();
+  assert(expandBox.checked === !beforeChecked, 'Settings checkbox should toggle on click');
+  assert(getComputedStyle(expandBox).backgroundImage !== offTrack,
+    'Checked settings checkbox should have a distinct style');
+  expandBox.click();
+  assert(expandBox.checked === beforeChecked, 'Settings checkbox should toggle back');
   const themeSelect = byId('theme');
   const themeField = themeSelect.previousElementSibling;
   const themeTrigger = themeField.querySelector('.sak-select-trigger');
@@ -258,6 +300,20 @@
   connection.emit(1, 'user', {text:'默认模型'});
   connection.emit(2, 'usage', {input:10000, output:2300});
   assert(byId('usage').textContent === '12.3K / 256K (5%)', 'Server default model metadata should drive context usage');
+
+  const scroller = byId('sak-messages');
+  const tall = document.createElement('div');
+  tall.style.height = '2000px';
+  scroller.append(tall);
+  scroller.scrollTop = 0;
+  scroller.dispatchEvent(new Event('scroll'));
+  assert(!byId('bottom').hidden, 'Scroll-to-bottom button should show when scrolled away');
+  if (mobile) byId('show-nav').click();
+  byId('new').click();
+  await tick();
+  assert(byId('bottom').hidden, 'New chat should hide scroll-to-bottom button');
+  assert(scroller.scrollTop === 0, 'New chat should reset message scroll position');
+  assert(document.querySelector('main').classList.contains('empty'), 'New chat should enter empty state');
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

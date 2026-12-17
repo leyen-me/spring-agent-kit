@@ -850,6 +850,8 @@
     lastUsage = null;
     updateUsage();
     messages.replaceChildren();
+    messages.scrollTop = 0;
+    el('bottom').hidden = true;
     el('interaction').hidden = true;
     status = session?.status || '';
     if (!preserve) {
