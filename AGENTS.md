@@ -153,3 +153,9 @@
 
 - 启动 SubAgent 的时候，交给他的 Prompt 优先使用全英文，而不是中英文混在一起的 Prompt
 - SubAgent 完成后，需要做 git diff 审查并验证
+
+---
+
+## 八、服务
+
+- 使用 agentctl.sh 管理服务的启动、停止和重启
