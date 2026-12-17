@@ -26,6 +26,8 @@ public class AgentUiProperties {
 	 */
 	private String title = "Spring Agent Kit";
 
+	private String accentColor;
+
 	private String logo = "";
 
 	private String welcome = "";
@@ -81,6 +83,24 @@ public class AgentUiProperties {
 
 	public void setTitle(String title) {
 		this.title = title;
+	}
+
+	public String getAccentColor() {
+		return this.accentColor;
+	}
+
+	public void setAccentColor(String accentColor) {
+		if (accentColor == null || accentColor.isBlank()) {
+			this.accentColor = null;
+			return;
+		}
+		try {
+			this.accentColor = ThemePalette.normalizeHex(accentColor);
+		}
+		catch (IllegalArgumentException ex) {
+			throw new IllegalArgumentException(
+					"spring-agent-kit.ui.accent-color must be a 3- or 6-digit hex color such as #2563eb or #fff", ex);
+		}
 	}
 
 	/**

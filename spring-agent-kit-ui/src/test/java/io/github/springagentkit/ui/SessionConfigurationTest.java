@@ -33,4 +33,18 @@ class SessionConfigurationTest {
 				.run(context -> assertThat(context).hasFailed());
 	}
 
+	@Test
+	void invalidAccentColorDoesNotStart() {
+		runner.withPropertyValues("spring-agent-kit.ui.accent-color=blue")
+				.run(context -> assertThat(context).hasFailed());
+	}
+
+	@Test
+	void emptyAccentColorUsesBuiltInDefaults() {
+		runner.withPropertyValues("spring-agent-kit.ui.accent-color=").run(context -> {
+			assertThat(context).hasNotFailed();
+			assertThat(context.getBean(AgentUiProperties.class).getAccentColor()).isNull();
+		});
+	}
+
 }

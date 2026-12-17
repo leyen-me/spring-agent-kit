@@ -156,7 +156,8 @@ class SessionControllerTest {
 					value -> assertThat(value).contains("no-store"));
 			assertThat(response.body()).as(path).contains("data-api=\"/agent/api/chat\"", "id=\"sak-app\"")
 					.containsPattern("/spring-agent-kit/agent\\.css\\?v=[0-9a-f]{16}")
-					.containsPattern("/spring-agent-kit/agent\\.js\\?v=[0-9a-f]{16}");
+					.containsPattern("/spring-agent-kit/agent\\.js\\?v=[0-9a-f]{16}")
+					.doesNotContain("--accent:");
 		}
 		byte[] content = "asset".getBytes(StandardCharsets.UTF_8);
 		String hash = AgentUiController.contentVersion(content);

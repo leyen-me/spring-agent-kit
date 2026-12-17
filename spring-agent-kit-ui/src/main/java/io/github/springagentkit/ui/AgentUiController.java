@@ -128,6 +128,9 @@ public class AgentUiController {
 		model.addAttribute("apiPath", this.properties.getNormalizedPath() + "/api/chat");
 		model.addAttribute("cssVersion", this.cssVersion);
 		model.addAttribute("jsVersion", this.jsVersion);
+		if (this.properties.getAccentColor() != null) {
+			model.addAttribute("themeCss", ThemePalette.fromAccent(this.properties.getAccentColor()).css());
+		}
 		return "spring-agent-kit/index";
 	}
 

@@ -6,6 +6,7 @@
     <meta th:if="${_csrf != null}" name="csrf" th:content="${_csrf.token}" th:attr="data-header=${_csrf.headerName}">
     <title th:text="${title}">Spring Agent Kit</title>
     <link rel="stylesheet" th:href="@{/spring-agent-kit/agent.css(v=${cssVersion})}">
+    <style th:if="${themeCss != null}" th:text="${themeCss}"></style>
 </head>
 <body>
 <div id="sak-app" th:attr="data-api=@{${apiPath}},data-pdf=${pdf}">

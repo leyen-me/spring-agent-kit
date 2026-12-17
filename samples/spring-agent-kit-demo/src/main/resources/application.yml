@@ -6,7 +6,6 @@ spring:
     name: spring-agent-kit-demo
   ai:
     openai:
-      # 任何 OpenAI 兼容服务都可以：OpenAI 官方、DeepSeek、OpenRouter、通义千问兼容模式、本地 Ollama/vLLM 等
       base-url: ${OPENAI_BASE_URL:https://api.openai.com}
       api-key: ${OPENAI_API_KEY:sk-not-configured}
       chat:
@@ -23,3 +22,4 @@ spring-agent-kit:
       vision: true
   ui:
     title: Spring Agent Kit Demo
+    accent-color: ${UI_ACCENT_COLOR:}

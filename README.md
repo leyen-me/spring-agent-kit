@@ -107,10 +107,21 @@ spring-agent-kit
 | `spring-agent-kit.ui.enabled` | `true` | 是否启用内置 UI 及其接口 |
 | `spring-agent-kit.ui.path` | `/agent` | UI 访问路径（以 `/` 开头，不要以 `/` 结尾） |
 | `spring-agent-kit.ui.title` | `Spring Agent Kit` | 页面标题与标签页标题 |
+| `spring-agent-kit.ui.accent-color` | 未配置（内置绿色） | 页面主色，3 位或 6 位十六进制颜色（如 `#2563eb`、`#dc2626`）；自动派生浅色/深色主题，非法值在启动时失败 |
 | `spring-agent-kit.models.<name>.reasoning-levels` | `[none]` | 模型可选的推理强度，须包含 `none`，允许 `none/minimal/low/medium/high/xhigh` |
 | `spring-agent-kit.models.<name>.context-length` | `256000` | 模型上下文长度（1024–10000000） |
 | `spring-agent-kit.models.<name>.output-length` | `32000` | 单轮输出 Token 上限（1–`context-length`），运行时作为 `maxTokens` 传给模型 |
 | `spring-agent-kit.models.<name>.vision` | `false` | 模型是否支持图片输入；关闭时拒绝 `image/*` 附件 |
+
+主题主色示例（未配置时沿用内置绿色，配置后自动生成浅色背景与深色模式高对比强调色）：
+
+```yaml
+spring-agent-kit:
+  ui:
+    accent-color: "#2563eb" # 蓝色；红色可用 "#dc2626"
+```
+
+Demo 通过环境变量 `UI_ACCENT_COLOR` 设置主色，未设置时保持内置绿色主题不变。
 
 ## 本地运行 Demo
 
