@@ -172,14 +172,14 @@ class AgentEngineTests {
 			assertThat(order.getToolDefinition().description()).isEqualTo("Read an order");
 			assertThat(todo.getToolDefinition().description()).isEqualTo(
 					"Show or update the user-visible plan as a Markdown checklist with task statuses.");
-			assertThat(this.model.prompts.get(0).getSystemMessage().getText()).contains("`description` argument");
+			assertThat(this.model.prompts.get(0).getSystemMessage().getText()).contains("`__description` argument");
 		});
 	}
 
 	@Test
 	void descriptionIsStrippedFromInvocationPermissionAndEvents() {
 		configured().run(context -> {
-			this.model.call("order", "{\"number\":3,\"description\":\"查询订单 3\"}");
+			this.model.call("order", "{\"number\":3,\"__description\":\"查询订单 3\"}");
 			context.getBean(AgentEngine.class).run(request(), this.channel);
 			assertThat(this.orders.calls.get()).isOne();
 			assertThat(this.channel.interactions).hasSize(1);
@@ -203,7 +203,7 @@ class AgentEngineTests {
 			seen.set(arguments);
 			return ToolPolicy.Decision.ALLOW;
 		}).run(context -> {
-			this.model.call("order", "{\"description\":\"读取订单\",\"number\":5}");
+			this.model.call("order", "{\"__description\":\"读取订单\",\"number\":5}");
 			context.getBean(AgentEngine.class).run(request(), this.channel);
 			assertThat(seen.get()).isEqualTo("{\"number\":5}");
 			assertThat(this.orders.calls.get()).isOne();
@@ -218,9 +218,9 @@ class AgentEngineTests {
 		configured().run(context -> {
 			String longDescription = "说".repeat(250);
 			this.model.call("order", "{\"number\":1}");
-			this.model.call("order", "{\"number\":2,\"description\":\"   \"}");
-			this.model.call("order", "{\"number\":3,\"description\":123}");
-			this.model.call("order", "{\"number\":4,\"description\":\"" + longDescription + "\"}");
+			this.model.call("order", "{\"number\":2,\"__description\":\"   \"}");
+			this.model.call("order", "{\"number\":3,\"__description\":123}");
+			this.model.call("order", "{\"number\":4,\"__description\":\"" + longDescription + "\"}");
 			context.getBean(AgentEngine.class).run(request(), this.channel);
 			assertThat(this.orders.calls.get()).isEqualTo(4);
 			assertThat(this.channel.toolEvents).hasSize(8);
@@ -246,22 +246,60 @@ class AgentEngineTests {
 		String schema = "{\"type\":\"object\",\"properties\":{\"description\":{\"type\":\"string\","
 				+ "\"description\":\"Existing\"},\"id\":{\"type\":\"integer\"}},\"required\":[\"description\"],"
 				+ "\"additionalProperties\":false}";
+		String arguments = "{\"description\":\"显示已有说明\",\"id\":7,\"__description\":\"整理已有订单\"}";
+		String cleaned = "{\"description\":\"显示已有说明\",\"id\":7}";
 		var tool = new SimpleTool("existing", "Existing tool", schema, true, true);
 		var agent = AgentDefinition.of("test", "Test", "Help.", List.of("existing"));
-		this.model.call("existing", "{\"description\":\"显示已有说明\",\"id\":7}");
+		this.model.call("existing", arguments);
 		try (var engine = new SpringAiAgentEngine(this.model, List.of(agent), Map.of("existing", tool), Map.of(), null)) {
 			engine.run(new AgentRun("test", null, "alice", "s1", List.of(), "hi", List.of()), this.channel);
 			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
 			var exposed = callback(callbacks, "existing");
+			var original = JSON.readTree(schema);
+			var exposedSchema = JSON.readTree(exposed.getToolDefinition().inputSchema());
+			assertDescriptionProperty(exposedSchema);
+			assertThat(exposedSchema.get("properties").get("description"))
+					.isEqualTo(original.get("properties").get("description"));
+			assertThat(exposedSchema.get("additionalProperties")).isEqualTo(original.get("additionalProperties"));
+			assertThat(exposed.getToolMetadata().requiresConfirmation()).isTrue();
+			assertThat(exposed.getToolMetadata().returnDirect()).isTrue();
+			assertThat(tool.arguments).containsExactly(cleaned);
+			assertThat(this.channel.interactions).hasSize(1);
+			assertThat(this.channel.interactions.get(0))
+					.containsEntry("name", "existing")
+					.containsEntry("description", "整理已有订单")
+					.containsEntry("arguments", cleaned);
+			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event)
+					.containsEntry("description", "整理已有订单")
+					.containsEntry("arguments", cleaned));
+		}
+	}
+
+	@Test
+	void reservedDescriptionPropertyCollisionRemainsUntouchedAndFallsBackToToolName() throws Exception {
+		String schema = "{\"type\":\"object\",\"properties\":{\"__description\":{\"type\":\"string\","
+				+ "\"description\":\"Existing reserved property\"},\"id\":{\"type\":\"integer\"}},"
+				+ "\"required\":[\"__description\"],\"additionalProperties\":false}";
+		String arguments = "{\"__description\":\"调用方自带值\",\"id\":9}";
+		var tool = new SimpleTool("reserved", "Reserved tool", schema, true, true);
+		var agent = AgentDefinition.of("test", "Test", "Help.", List.of("reserved"));
+		this.model.call("reserved", arguments);
+		try (var engine = new SpringAiAgentEngine(this.model, List.of(agent), Map.of("reserved", tool), Map.of(), null)) {
+			engine.run(new AgentRun("test", null, "alice", "s1", List.of(), "hi", List.of()), this.channel);
+			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
+			var exposed = callback(callbacks, "reserved");
 			assertThat(exposed.getToolDefinition().inputSchema()).isEqualTo(schema);
 			assertThat(exposed.getToolMetadata().requiresConfirmation()).isTrue();
 			assertThat(exposed.getToolMetadata().returnDirect()).isTrue();
-			assertThat(tool.arguments).containsExactly("{\"description\":\"显示已有说明\",\"id\":7}");
+			assertThat(tool.arguments).containsExactly(arguments);
 			assertThat(this.channel.interactions).hasSize(1);
-			assertThat(this.channel.interactions.get(0)).containsEntry("description", "显示已有说明");
+			assertThat(this.channel.interactions.get(0))
+					.containsEntry("name", "reserved")
+					.containsEntry("arguments", arguments)
+					.doesNotContainKey("description");
 			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event)
-					.containsEntry("description", "显示已有说明")
-					.containsEntry("arguments", "{\"description\":\"显示已有说明\",\"id\":7}"));
+					.containsEntry("arguments", arguments)
+					.doesNotContainKey("description"));
 		}
 	}
 
@@ -275,7 +313,7 @@ class AgentEngineTests {
 		Map<String, ToolCallback> tools = Map.of("malformed", malformed, "non_object", nonObject, "missing_schema",
 				missing);
 		this.model.call("malformed", "{\"x\":1}");
-		this.model.call("non_object", "{\"y\":2,\"description\":\"business\"}");
+		this.model.call("non_object", "{\"y\":2,\"description\":\"business\",\"__description\":\"reserved\"}");
 		this.model.call("missing_schema", "{\"z\":3}");
 		try (var engine = new SpringAiAgentEngine(this.model, List.of(agent), tools, Map.of(), null)) {
 			engine.run(new AgentRun("test", null, "alice", "s1", List.of(), "hi", List.of()), this.channel);
@@ -284,7 +322,8 @@ class AgentEngineTests {
 			assertThat(callback(callbacks, "non_object").getToolDefinition().inputSchema()).isEqualTo("[]");
 			assertThat(callback(callbacks, "missing_schema").getToolDefinition().inputSchema()).isNull();
 			assertThat(malformed.arguments).containsExactly("{\"x\":1}");
-			assertThat(nonObject.arguments).containsExactly("{\"y\":2,\"description\":\"business\"}");
+			assertThat(nonObject.arguments)
+					.containsExactly("{\"y\":2,\"description\":\"business\",\"__description\":\"reserved\"}");
 			assertThat(missing.arguments).containsExactly("{\"z\":3}");
 			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event).doesNotContainKey("description"));
 		}
@@ -294,7 +333,7 @@ class AgentEngineTests {
 		assertThat(schema.get("type").asString()).isEqualTo("object");
 		var properties = schema.get("properties");
 		assertThat(properties).isNotNull();
-		var description = properties.get("description");
+		var description = properties.get("__description");
 		assertThat(description).isNotNull();
 		assertThat(description.get("type").asString()).isEqualTo("string");
 		assertThat(description.get("description").asString()).isNotBlank();
@@ -304,7 +343,7 @@ class AgentEngineTests {
 		for (var item : required) {
 			names.add(item.asString());
 		}
-		assertThat(names).contains("description");
+		assertThat(names).contains("__description");
 	}
 
 	private static ToolCallback callback(List<ToolCallback> callbacks, String name) {

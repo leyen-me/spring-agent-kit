@@ -17,7 +17,7 @@ final class ToolDescriptionCallback implements ToolCallback {
 
 	private static final int MAX_DESCRIPTION_LENGTH = 200;
 
-	private static final String FIELD = "description";
+	private static final String FIELD = "__description";
 
 	private static final String SCHEMA_DESCRIPTION = "One short sentence in the user's language describing what this specific "
 			+ "tool call is doing for the user. Shown to the user instead of the raw tool name (max 200 characters).";
@@ -30,7 +30,6 @@ final class ToolDescriptionCallback implements ToolCallback {
 	private final ToolCallback delegate;
 	private final ToolDefinition definition;
 	private final boolean injected;
-	private final boolean described;
 
 	private ToolDescriptionCallback(ToolCallback delegate) {
 		this.delegate = delegate;
@@ -38,7 +37,6 @@ final class ToolDescriptionCallback implements ToolCallback {
 		Prepared prepared = prepare(original);
 		this.definition = prepared.definition();
 		this.injected = prepared.injected();
-		this.described = prepared.described();
 	}
 
 	static ToolCallback wrap(ToolCallback callback) {
@@ -48,30 +46,27 @@ final class ToolDescriptionCallback implements ToolCallback {
 
 	private static Prepared prepare(ToolDefinition original) {
 		if (original == null) {
-			return new Prepared(null, false, false);
+			return new Prepared(null, false);
 		}
 		String schema = original.inputSchema();
 		if (schema == null || schema.isBlank()) {
-			return new Prepared(original, false, false);
+			return new Prepared(original, false);
 		}
 		try {
 			JsonNode root = JSON.readTree(schema);
 			if (!root.isObject()) {
-				return new Prepared(original, false, false);
+				return new Prepared(original, false);
 			}
 			ObjectNode object = (ObjectNode) root;
 			JsonNode existingProperties = object.get("properties");
 			if (existingProperties != null) {
-				if (!existingProperties.isObject()) {
-					return new Prepared(original, false, false);
-				}
-				if (existingProperties.has(FIELD)) {
-					return new Prepared(original, false, true);
+				if (!existingProperties.isObject() || existingProperties.has(FIELD)) {
+					return new Prepared(original, false);
 				}
 			}
 			JsonNode existingRequired = object.get("required");
 			if (existingRequired != null && !existingRequired.isArray()) {
-				return new Prepared(original, false, false);
+				return new Prepared(original, false);
 			}
 			ObjectNode properties = existingProperties == null ? object.putObject("properties")
 					: (ObjectNode) existingProperties;
@@ -85,10 +80,10 @@ final class ToolDescriptionCallback implements ToolCallback {
 			}
 			ToolDefinition definition = DefaultToolDefinition.builder().name(original.name())
 				.description(original.description()).inputSchema(JSON.writeValueAsString(object)).build();
-			return new Prepared(definition, true, true);
+			return new Prepared(definition, true);
 		}
 		catch (RuntimeException malformed) {
-			return new Prepared(original, false, false);
+			return new Prepared(original, false);
 		}
 	}
 
@@ -122,7 +117,7 @@ final class ToolDescriptionCallback implements ToolCallback {
 	}
 
 	String description(String arguments) {
-		if (!this.described || arguments == null || arguments.isBlank()) {
+		if (!this.injected || arguments == null || arguments.isBlank()) {
 			return null;
 		}
 		try {
@@ -163,7 +158,7 @@ final class ToolDescriptionCallback implements ToolCallback {
 		}
 	}
 
-	private record Prepared(ToolDefinition definition, boolean injected, boolean described) {
+	private record Prepared(ToolDefinition definition, boolean injected) {
 	}
 
 }

@@ -18,7 +18,7 @@ import org.springframework.util.MimeTypeUtils;
 
 final class AgentPrompts {
 
-	private static final String TOOL_DESCRIPTION_INSTRUCTION = "Tool calls: always include the `description` argument "
+	private static final String TOOL_DESCRIPTION_INSTRUCTION = "Tool calls: always include the `__description` argument "
 			+ "with one short sentence in the user's language (max 200 characters) describing what this specific call is "
 			+ "doing for the user; it is shown instead of the raw tool name.";
 
