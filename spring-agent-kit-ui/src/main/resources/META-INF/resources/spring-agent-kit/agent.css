@@ -58,7 +58,7 @@ main>header button:hover { color:var(--ink) }
 main .sak-select { max-width:35% }
 #agents { color:var(--ink); font-weight:600 }
 #title { display:block; text-align:left; font-weight:600; font-size:14px }
-main>header #title { color:var(--ink) }
+main>header #title { color:var(--ink); flex:0 1 auto; max-width:min(360px,40vw); min-width:0; margin-right:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 #usage { display:flex; align-items:center; gap:6px; flex:none; font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--muted) }
 #usage:not(:empty)::before { content:""; width:13px; height:13px; border-radius:50%; background:conic-gradient(currentColor calc(var(--usage,0) * 1%),var(--line) 0); -webkit-mask:radial-gradient(farthest-side,transparent 56%,#000 60%); mask:radial-gradient(farthest-side,transparent 56%,#000 60%) }
 #usage.warn { color:var(--warn); font-weight:650 }

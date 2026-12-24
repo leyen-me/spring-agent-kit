@@ -1561,6 +1561,7 @@
     updateUrl(session);
     if (mobile.matches) sidebar(false);
     el('title').textContent = session?.title || '';
+    el('title').title = session?.title || '';
     if (session) {
       if (session.agentId && agents.some(agent => agent.id === session.agentId)) {
         el('agents').value = session.agentId;
@@ -2086,6 +2087,7 @@
     if (current) {
       session = normalizeSession({...session, ...result});
       el('title').textContent = session.title;
+      el('title').title = session.title;
     } else {
       Object.assign(target, normalizeSession({...target, ...result}));
     }

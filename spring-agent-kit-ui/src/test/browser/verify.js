@@ -1101,6 +1101,32 @@
     'Active context rename should keep the active route and row');
   await until(() => !manageButton.disabled, 'Controls should re-enable after active rename');
 
+  const longTitle = 'A very long session title that should truncate cleanly in the chat header without pushing actions away or overflowing the viewport';
+  openRowMenu(contextRow(sessionState.id));
+  menuItem('rename').click();
+  renameInput.value = longTitle;
+  byId('rename-save').click();
+  await until(() => renameRoot.hidden && byId('title').textContent === longTitle,
+    'Long title rename should update the header');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after long title rename');
+  const longTitleButton = byId('title');
+  const longTitleStyle = getComputedStyle(longTitleButton);
+  const longTitleRect = longTitleButton.getBoundingClientRect();
+  assert(longTitleButton.title === longTitle,
+    'Header title should expose the full title in its title attribute');
+  assert(longTitleStyle.overflow === 'hidden' && longTitleStyle.textOverflow === 'ellipsis'
+    && longTitleStyle.whiteSpace === 'nowrap',
+    'Header title should use single-line ellipsis styling');
+  assert(longTitleButton.scrollWidth > longTitleButton.clientWidth,
+    'Long header title should truncate instead of expanding');
+  assert(longTitleRect.width <= 361
+    && longTitleRect.width <= innerWidth * 0.4 + 1
+    && longTitleRect.right <= document.querySelector('main>header').getBoundingClientRect().right + 1,
+    'Header title width should be capped within the header');
+  assert(document.querySelector('main').scrollWidth <= innerWidth
+    && document.querySelector('main>header').scrollWidth <= document.querySelector('main>header').clientWidth + 1,
+    'Long header title should not cause horizontal overflow');
+
   if (mobile) byId('show-nav').click();
   byId('new').click();
   await tick();
@@ -1307,6 +1333,7 @@
     'Dropped image payload should include base64 PNG attachment');
   assert(byId('files').children.length === 0 && !dropShown(),
     'Sent dropped attachment should clear chips and drop state');
+  await until(() => !byId('new').disabled, 'Controls should be idle before resetting the session list');
   byId('new').click();
   await tick();
   byId('agents').value = 'demo';
@@ -1323,6 +1350,7 @@
   assert(['auto','scroll'].includes(getComputedStyle(sessionsList).overflowY), 'Session list should be the scroll container');
   assert(filterField.parentElement === sidebarSection && more.parentElement === sidebarSection
     && !sessionsList.contains(more), 'Filter and load-more should sit outside the scrolling list');
+  await tick(300);
   await until(() => !sessionsList.hasAttribute('aria-busy'), 'Session list should settle before the overflow check');
   const extraRows = [];
   for (let i = 0; i < 50; i++) {
