@@ -284,6 +284,10 @@
   assert(byId('reasoning').value === 'high', 'New session should default to preferred reasoning level');
   assert(byId('reasoning').options.length === 3, 'Reasoning options missing');
   assert(!byId('reasoning').previousElementSibling.hidden, 'Reasoning custom trigger should be visible');
+  assert(!byId('models').hidden, 'Model selector should show when agent has selectable models');
+  assert(byId('model-name').hidden, 'Read-only model name should hide when model selector is visible');
+  assert(byId('model-name').compareDocumentPosition(byId('reasoning')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'Read-only model name should precede reasoning selector');
   assert(!byId('upload').accept.includes('.png'), 'Non-vision model must not accept images');
   assert(byId('upload').accept.includes('.txt'), 'Text attachments should remain accepted');
   for (const id of ['expand','confirm']) {
@@ -632,6 +636,19 @@
   byId('agents').dispatchEvent(new Event('change'));
   await tick();
   assert(byId('models').hidden && byId('models').previousElementSibling.hidden, 'Empty model list should hide selector');
+  const modelName = byId('model-name');
+  const defaultReasoningField = byId('reasoning').previousElementSibling;
+  assert(!modelName.hidden, 'Read-only model name should show when model selector is hidden');
+  assert(modelName.textContent === 'fallback', 'Read-only model name should show agent default model');
+  assert(modelName.title === modelName.getAttribute('aria-label')
+    && modelName.title.endsWith(': fallback'), 'Read-only model name should expose accessible label');
+  assert(defaultReasoningField.classList.contains('sak-select')
+    && defaultReasoningField.previousElementSibling === modelName,
+    'Read-only model name should sit immediately before reasoning selector');
+  assert(modelName.compareDocumentPosition(defaultReasoningField) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'Read-only model name should precede reasoning selector');
+  assert(modelName.getBoundingClientRect().right <= defaultReasoningField.getBoundingClientRect().left + 1,
+    'Read-only model name should render left of reasoning selector');
   field.value = '默认模型';
   field.dispatchEvent(new Event('input'));
   const defaultCreateCount = count('/sessions');
@@ -642,7 +659,11 @@
   assert(JSON.parse(defaultCreate[2]).model === '', 'UI should submit blank model when no selectable models');
   assert(sessionState.model === 'offline', 'Server-resolved default model should be retained');
   await tick();
+  assert(!modelName.hidden && modelName.textContent === 'offline',
+    'Read-only model name should reflect server-resolved session model');
   connection.emit(1, 'user', {text:'默认模型'});
+  assert(!modelName.hidden && modelName.textContent === 'offline',
+    'Busy state should keep read-only model name visible');
   connection.emit(2, 'usage', {input:10000, output:2300});
   assert(byId('usage').textContent === '12.3K / 256K (5%)', 'Server default model metadata should drive context usage');
 

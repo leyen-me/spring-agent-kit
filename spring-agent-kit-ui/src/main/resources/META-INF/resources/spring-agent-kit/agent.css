@@ -284,6 +284,7 @@ article:hover .msg-action,article:focus-within .msg-action,.msg-action:focus-vis
 .sak-select-value { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600; font-size:14px }
 #composer .sak-select-trigger { color:var(--muted) }
+#model-name { display:block; min-width:0; max-width:min(220px,36vw); padding:6px 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); font-size:13px; line-height:1.55; flex:0 1 auto }
 .sak-select-list { position:fixed; z-index:10000; min-width:140px; max-height:min(280px,50dvh); overflow:auto; padding:5px; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow-lg) }
 .sak-select-option { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:7px 10px; border-radius:8px; cursor:pointer; font-size:13px; white-space:nowrap }
 .sak-select-option>span { overflow:hidden; text-overflow:ellipsis }
@@ -329,6 +330,7 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent-ink); outlin
   .user { max-width:90% }
   .user-attachment-image,.user-attachment { max-width:100% }
   #sak-form footer { gap:4px; flex-wrap:wrap }
+  #model-name { max-width:32vw; padding:6px 5px }
   .empty #composer { padding-bottom:3vh }
 }
 @media (max-height:540px) {

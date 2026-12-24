@@ -1106,6 +1106,18 @@
     select.value = next;
     select.hidden = !options.length;
     syncSelect(select);
+    renderModelName();
+  }
+  function renderModelName() {
+    const node = el('model-name');
+    if (!node) return;
+    const model = currentModel();
+    const title = model ? t('model') + ': ' + model : '';
+    node.textContent = model;
+    node.hidden = !model || !el('models').hidden;
+    node.title = title;
+    if (title) node.setAttribute('aria-label', title);
+    else node.removeAttribute('aria-label');
   }
   function reasoningLabel(level) {
     const key = 'r_' + level;
@@ -1128,6 +1140,7 @@
     select.hidden = levels.length <= 1;
     select.title = t('reasoning');
     syncSelect(select);
+    renderModelName();
   }
   function reconcileReasoning({patchSession = false} = {}) {
     const levels = currentMetadata().reasoningLevels;
@@ -1970,6 +1983,7 @@
       models();
       reasoning = 'none';
       renderReasoning();
+      renderModelName();
       updateVision();
       const route = currentRouteSessionId();
       if (route && !route.fromPath) updateUrl({id:route.id});
