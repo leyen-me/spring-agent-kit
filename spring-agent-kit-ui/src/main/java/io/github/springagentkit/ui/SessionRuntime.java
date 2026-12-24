@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -89,6 +90,67 @@ final class SessionRuntime implements AutoCloseable {
 		});
 		schedule(owner, id);
 		return turnId;
+	}
+
+	synchronized String edit(String owner, String id, String turnId, SessionInput input) {
+		if (closed || (!active.containsKey(id) && active.size() >= 64)) {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+		String newTurnId = store.transaction(db -> {
+			Session session = db.owned(owner, id);
+			if (active.containsKey(id) || db.query("""
+					SELECT count(*) FROM sak_turns WHERE session_id=? AND state IN ('queued','running')
+					""", rs -> rs.getInt(1), id).get(0) > 0) {
+				throw conflict();
+			}
+			if (turnId == null || turnId.isBlank()) {
+				throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+			}
+			var target = db.query("SELECT seq FROM sak_turns WHERE session_id=? AND id=?",
+					rs -> rs.getLong(1), id, turnId);
+			if (target.isEmpty()) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+			}
+			long targetSeq = target.get(0);
+			AgentInfo agent = agent(session.agentId());
+			String model = SessionModels.messageModel(agent, session, input.model());
+			ModelInfo info = SessionModels.info(agent, model);
+			input.validate(agent, parser != null, info);
+			String reasoningLevel;
+			boolean savePreference = false;
+			if (!input.reasoningLevel().isEmpty()) {
+				SessionModels.checkReasoning(info, input.reasoningLevel());
+				reasoningLevel = input.reasoningLevel();
+				savePreference = true;
+			}
+			else {
+				reasoningLevel = SessionModels.supportedOrNone(info, session.reasoningLevel());
+			}
+			if (!db.query("SELECT id FROM sak_turns WHERE session_id=? AND client_id=?",
+					rs -> rs.getString(1), id, input.clientMessageId()).isEmpty()) {
+				throw conflict();
+			}
+			if (savePreference) {
+				db.setPreference(owner, reasoningLevel);
+			}
+			if (!model.equals(session.model()) || !reasoningLevel.equals(session.reasoningLevel())) {
+				db.updateSelection(id, model, reasoningLevel);
+			}
+			db.deleteTurnsFrom(id, targetSeq);
+			var keptTurns = new HashSet<>(db.query("SELECT id FROM sak_turns WHERE session_id=?",
+					rs -> rs.getString(1), id));
+			var keptEvents = new ArrayList<SessionStore.Event>();
+			for (SessionStore.Event event : db.allEvents(id)) {
+				if (keptTurns.contains(event.turnId())) {
+					keptEvents.add(event);
+				}
+			}
+			db.rewriteEvents(id, keptEvents);
+			db.status(id, "idle");
+			return db.insert(session, input).id();
+		});
+		schedule(owner, id);
+		return newTurnId;
 	}
 
 	private static Map<String, Object> userEvent(SessionInput input) {

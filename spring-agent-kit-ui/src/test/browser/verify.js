@@ -504,7 +504,7 @@
   assert(remaining.length === 2 && remaining[0].textContent.includes('Checking')
     && remaining[1].classList.contains('tool-row'), 'Final text duplicated or process order broken');
 
-  const actionButtons = article.querySelectorAll('.msg-action');
+  const actionButtons = article.querySelectorAll('.message-actions .msg-action');
   assert(actionButtons.length === 2, 'Assistant action buttons missing');
   for (const button of actionButtons) {
     assert(button.querySelector('svg') && button.title && button.getAttribute('aria-label'), 'Action icon button missing accessible label');
@@ -1376,6 +1376,181 @@
     'Load-more button should remain fixed below the scrollable list');
   extraRows.forEach(row => row.remove());
   more.hidden = moreWasHidden;
+
+  if (mobile) {
+    byId('hide-nav').click();
+    await tick(320);
+  }
+  const copiedTexts = [];
+  const clipboardStub = {writeText: async text => { copiedTexts.push(text); }};
+  try {
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:clipboardStub});
+  } catch {
+    Object.defineProperty(Navigator.prototype, 'clipboard', {configurable:true, get:() => clipboardStub});
+  }
+  const editCreateBefore = count('/sessions');
+  const editMessageBefore = count('/messages');
+  field.value = '编辑测试';
+  field.dispatchEvent(new Event('input'));
+  enter(false);
+  await until(() => count('/sessions') === editCreateBefore + 1
+    && count('/messages') === editMessageBefore + 1, 'Edit test session setup failed');
+  await until(() => !field.readOnly && connection, 'Edit test controls should become idle');
+  const editTargetAttachments = [
+    {name:'pixel.png', mimeType:'image/png', data:pixelPng},
+    {name:'note.txt', mimeType:'text/plain', data:'aGVsbG8='}
+  ];
+  connection.emit(1, 'user', {
+    text:'帮我总结', skill:'demo-guide', attachments:editTargetAttachments, model:'offline'
+  }, 'edit-old-turn');
+  connection.emit(2, 'delta', {text:'旧回答'}, 'edit-old-turn');
+  connection.emit(3, 'final', {text:'旧回答'}, 'edit-old-turn');
+  connection.emit(4, 'done', {text:'旧回答'}, 'edit-old-turn');
+  connection.emit(5, 'user', {text:'第二问', skill:'', attachments:[], model:'offline'}, 'second-turn');
+  connection.emit(6, 'delta', {text:'第二答'}, 'second-turn');
+  connection.emit(7, 'final', {text:'第二答'}, 'second-turn');
+  connection.emit(8, 'done', {text:'第二答'}, 'second-turn');
+  await until(() => document.querySelectorAll('#sak-messages article').length === 2
+    && document.querySelectorAll('#sak-messages article .user-actions .msg-action:not([disabled])').length === 4,
+    'User message actions were not rendered');
+  const firstUserActions = document.querySelector('article .user-actions');
+  const firstUserButtons = firstUserActions.querySelectorAll('.msg-action');
+  assert(firstUserButtons.length === 2
+    && firstUserButtons[0].querySelector('svg[aria-hidden="true"]')
+    && firstUserButtons[1].querySelector('svg[aria-hidden="true"]')
+    && /^(复制|Copy)$/.test(firstUserButtons[0].getAttribute('aria-label'))
+    && /^(编辑消息|Edit message)$/.test(firstUserButtons[1].getAttribute('aria-label')),
+    'User message copy and edit actions missing or unlabeled');
+  firstUserButtons[0].click();
+  await until(() => copiedTexts.length === 1, 'User message copy button should copy the message');
+  assert(copiedTexts[0] === '帮我总结', 'User copy should copy the message text');
+
+  connection.emit(10, 'user', {text:'运行中', skill:'', attachments:[], model:'offline'}, 'running-turn');
+  assert(document.querySelectorAll('.user-actions .msg-action:disabled').length >= 3,
+    'User edit actions should be disabled while a turn is running');
+  const draftBeforeRunningEdit = field.value;
+  const runningArticle = document.querySelector('article:last-child');
+  runningArticle.querySelectorAll('.user-actions .msg-action')[1].click();
+  assert(byId('edit-banner').hidden && field.value === draftBeforeRunningEdit,
+    'Edit action should be ignored while running');
+  connection.emit(11, 'delta', {text:'运行完成'}, 'running-turn');
+  connection.emit(12, 'final', {text:'运行完成'}, 'running-turn');
+  connection.emit(13, 'done', {text:'运行完成'}, 'running-turn');
+  await until(() => !document.querySelector('.user-actions .msg-action:disabled'),
+    'User edit actions should re-enable after the run finishes');
+
+  field.value = '草稿内容';
+  field.dispatchEvent(new Event('input'));
+  const draftDrop = drag('drop', {
+    types:['Files'], files:[new File(['draft'], 'draft.txt', {type:'text/plain'})], target:field
+  });
+  assert(draftDrop.event.defaultPrevented && byId('files').children.length === 1,
+    'Draft attachment should be added before editing');
+  const secondArticleEdit = document.querySelectorAll('#sak-messages article')[1]
+    .querySelectorAll('.user-actions .msg-action')[1];
+  secondArticleEdit.click();
+  assert(!byId('edit-banner').hidden && field.value === '第二问',
+    'Editing a message should restore it into the composer and show the banner');
+  assert(/正在编辑消息|Editing message/.test(byId('edit-banner').textContent)
+    && /取消编辑|Cancel edit/.test(byId('edit-cancel').textContent),
+    'Edit banner labels missing');
+  const firstArticleEdit = document.querySelector('article .user-actions .msg-action:last-child');
+  firstArticleEdit.click();
+  assert(field.value === '/demo-guide 帮我总结',
+    'Editing another message should overwrite the composer with its content');
+  assert(byId('files').children.length === 2
+    && byId('files').children[0].textContent === 'pixel.png'
+    && byId('files').children[0].querySelector('img.file-thumb')
+    && byId('files').children[1].textContent === 'note.txt',
+    'Editing should restore image and file attachments with a thumbnail');
+  assert(byId('edit-banner').hidden === false && !byId('sak-send').disabled,
+    'Edit mode should keep the banner visible and send enabled');
+  byId('edit-cancel').click();
+  assert(byId('edit-banner').hidden && field.value === '草稿内容'
+    && byId('files').children.length === 1 && byId('files').children[0].textContent === 'draft.txt',
+    'Cancelling edit should restore the captured composer draft');
+
+  firstArticleEdit.click();
+  const editRequests = () => requests.filter(([url, method]) => method === 'POST' && url.endsWith('/edit'));
+  const previousEditCount = editRequests().length;
+  const editCreateCount = count('/sessions');
+  const editMessagesCount = count('/messages');
+  enter(false);
+  await until(() => editRequests().length === previousEditCount + 1,
+    'Edit submit should POST to the edit endpoint');
+  await until(() => document.querySelectorAll('#sak-messages article').length === 1
+    && document.querySelector('#sak-messages article .prose')?.textContent === 'Edited reply',
+    'Edit replay should replace all turns with the edited result');
+  const firstEditPayload = JSON.parse(editRequests().pop()[2]);
+  assert(firstEditPayload.turnId === 'edit-old-turn'
+    && firstEditPayload.message === '帮我总结' && firstEditPayload.skill === 'demo-guide'
+    && firstEditPayload.model === 'offline' && firstEditPayload.mode === 'queue'
+    && firstEditPayload.attachments.length === 2
+    && firstEditPayload.attachments[0].name === 'pixel.png'
+    && firstEditPayload.attachments[0].mimeType === 'image/png'
+    && firstEditPayload.attachments[0].data === pixelPng
+    && firstEditPayload.attachments[1].name === 'note.txt'
+    && firstEditPayload.attachments[1].mimeType === 'text/plain'
+    && firstEditPayload.attachments[1].data === 'aGVsbG8='
+    && /^[A-Za-z0-9_-]{8,}$/.test(firstEditPayload.clientMessageId),
+    'Edit payload should preserve target, skill, model, attachments and a fresh client id');
+  assert(count('/sessions') === editCreateCount && count('/messages') === editMessagesCount,
+    'Editing must not create a new session or post a new message');
+  assert(byId('edit-banner').hidden && field.value === '' && byId('files').children.length === 0,
+    'Successful edit should clear edit mode, input and files');
+  const editedArticle = document.querySelector('#sak-messages article');
+  assert(editedArticle.querySelector('.user-skill')?.textContent === '/demo-guide'
+    && editedArticle.querySelector('.user-text')?.textContent === '帮我总结'
+    && editedArticle.querySelectorAll('.user-attachments img').length === 1,
+    'Edited replay should preserve the skill tag, text and image attachment');
+  editedArticle.querySelector('.user-actions .msg-action').click();
+  await until(() => copiedTexts.length === 2, 'Edited user copy button should work');
+  assert(copiedTexts[1] === '帮我总结', 'Edited user copy should copy the edited text');
+
+  editedArticle.querySelectorAll('.user-actions .msg-action')[1].click();
+  assert(field.value === '/demo-guide 帮我总结', 'Edited turn should restore skill and text');
+  assert(byId('files').children.length === 2,
+    'Editing should restore attachments before the skill-only edit');
+  while (byId('files').children.length) byId('files').children[0].click();
+  field.value = '/demo-guide';
+  field.dispatchEvent(new Event('input'));
+  byId('sak-send').click();
+  await until(() => editRequests().length === previousEditCount + 2,
+    'Skill-only edit should POST to the edit endpoint');
+  await until(() => document.querySelector('#sak-messages article .user-text') === null
+    && document.querySelector('#sak-messages article .user-skill')?.textContent === '/demo-guide',
+    'Skill-only edit replay should render only the skill tag');
+  const secondEditPayload = JSON.parse(editRequests().pop()[2]);
+  assert(secondEditPayload.turnId === 'edited-turn'
+    && secondEditPayload.message === '' && secondEditPayload.skill === 'demo-guide'
+    && secondEditPayload.attachments.length === 0
+    && secondEditPayload.clientMessageId !== firstEditPayload.clientMessageId,
+    'Skill-only edit payload should preserve the skill and use a fresh client id');
+  document.querySelector('#sak-messages article .user-actions .msg-action').click();
+  await until(() => copiedTexts.length === 3, 'Skill-only copy button should work');
+  assert(copiedTexts[2] === '/demo-guide', 'Skill-only copy should copy the slash skill');
+
+  const skillOnlyArticle = document.querySelector('#sak-messages article');
+  skillOnlyArticle.querySelectorAll('.user-actions .msg-action')[1].click();
+  field.value = 'reject-edit';
+  field.dispatchEvent(new Event('input'));
+  enter(false);
+  await until(() => editRequests().length === previousEditCount + 3
+    && byId('status').classList.contains('error') && !field.readOnly,
+    'Failed edit should surface an error');
+  assert(!byId('edit-banner').hidden && field.value === 'reject-edit'
+    && byId('files').children.length === 0,
+    'Failed edit should keep the composer content for retry');
+  byId('edit-cancel').click();
+  assert(byId('edit-banner').hidden && field.value === '',
+    'Cancelling a failed edit should restore the prior draft');
+
+  document.querySelector('#sak-messages article .user-actions .msg-action:last-child').click();
+  assert(!byId('edit-banner').hidden && field.value === '/demo-guide',
+    'Edit should open again before switching sessions');
+  byId('new').click();
+  assert(byId('edit-banner').hidden && field.value === '' && byId('files').children.length === 0,
+    'Switching sessions should clear edit mode without restoring the old draft');
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

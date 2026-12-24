@@ -484,6 +484,8 @@
     confirm:['批准操作前再次确认','Double-check approvals'], pin:['置顶','Pin'], unpin:['取消置顶','Unpin'],
     archive:['归档','Archive'], restore:['取消归档','Unarchive'], exportChat:['导出对话','Export chat'],
     copy:['复制','Copy'], copied:['已复制','Copied'], retry:['重试','Retry'], fork:['从此处分支','Branch here'],
+    editMessage:['编辑消息','Edit message'], editing:['正在编辑消息','Editing message'],
+    cancelEdit:['取消编辑','Cancel edit'],
     welcome:['今天想做点什么？','How can I help today?'], loading:['加载中…','Loading…'],
     failed:['操作失败，请重试','Request failed. Try again'], reconnect:['正在重新连接…','Reconnecting…'],
     running:['运行中','Running'], waiting_user:['等待确认','Waiting'], paused:['已暂停','Paused'], error:['出错','Error'],
@@ -953,6 +955,8 @@
   let reasoningQueue = Promise.resolve();
   let sessionMenu = null;
   let renameTarget = null;
+  let editState = null;
+  let filePreviews = [];
   const sessionItems = new WeakMap();
   const sessionPath = () => '/sessions/' + encodeURIComponent(session.id);
   const sessionPathFor = id => '/sessions/' + encodeURIComponent(id);
@@ -1528,6 +1532,11 @@
     updateSend();
     for (const id of ['attach','models','reasoning','new','quick','manage','title','import']) el(id).disabled = busy;
     for (const id of ['agents','models','reasoning','mode']) syncSelect(el(id));
+    for (const item of turns.values()) {
+      if (item.editButton) item.editButton.disabled = busy || running;
+    }
+    if (el('edit-cancel')) el('edit-cancel').disabled = busy;
+    syncEditBanner();
     input.readOnly = busy;
     el('interaction').inert = busy;
   }
@@ -1536,6 +1545,8 @@
     stream = null;
     cancelBottom();
     closeSlashMenu();
+    editState = null;
+    syncEditBanner();
     followBottom = true;
     userScrollIntent = false;
     session = normalizeSession(item);
@@ -1689,14 +1700,7 @@
     if (event.target === messages) userScrollIntent = true;
   });
   const IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
-  function userMessage(text, attachments = [], skill = '') {
-    const bubble = create('div', null, 'user');
-    const skillName = typeof skill === 'string' ? skill.trim() : '';
-    if (skillName) {
-      const tag = create('span', '/' + skillName, 'user-skill');
-      tag.title = '/' + skillName;
-      bubble.append(tag);
-    }
+  function userAttachments(attachments) {
     const items = Array.isArray(attachments) ? attachments : [];
     const valid = [];
     for (const item of items) {
@@ -1709,9 +1713,20 @@
         if (!name || !/^[A-Za-z0-9+/=]+$/.test(data)) continue;
         valid.push({type:'image', name, mimeType, data});
       } else if (name) {
-        valid.push({type:'file', name});
+        valid.push({type:'file', name, mimeType, data});
       }
     }
+    return valid;
+  }
+  function userMessage(text, attachments = [], skill = '') {
+    const bubble = create('div', null, 'user');
+    const skillName = typeof skill === 'string' ? skill.trim() : '';
+    if (skillName) {
+      const tag = create('span', '/' + skillName, 'user-skill');
+      tag.title = '/' + skillName;
+      bubble.append(tag);
+    }
+    const valid = userAttachments(attachments);
     if (valid.length) {
       const box = create('div', null, 'user-attachments');
       for (const item of valid) {
@@ -1745,10 +1760,28 @@
     const steps = create('div', null, 'timeline');
     const prose = create('div', '', 'prose');
     const actions = create('div', '', 'controls message-actions');
-    const turn = {article,details,summary,steps,prose,actions,text:'',tools:new Map(),manual:false,current:null};
+    const userActions = create('div', '', 'controls user-actions');
+    const userBlock = create('div', null, 'user-block');
+    const userData = {
+      turnId:id,
+      text:typeof text === 'string' ? text : '',
+      skill:typeof skill === 'string' ? skill.trim() : '',
+      attachments:userAttachments(attachments).filter(item => item.data)
+        .map(item => ({name:item.name, mimeType:item.mimeType, data:item.data}))
+    };
+    const turn = {
+      article, details, summary, steps, prose, actions, userActions, userData, editButton:null,
+      text:'', tools:new Map(), manual:false, current:null
+    };
+    const copyText = userData.text || (userData.skill ? '/' + userData.skill : '');
+    const edit = iconButton('edit', 'editMessage', () => startEdit(turn), 'msg-action');
+    edit.disabled = busy || ['running','waiting_user'].includes(status);
+    turn.editButton = edit;
+    userActions.append(copyButton(copyText, 'msg-action'), edit);
+    userBlock.append(userMessage(text, attachments, skill), userActions);
     summary.onclick = () => { turn.manual = true; };
     details.append(summary, steps);
-    article.append(userMessage(text, attachments, skill), details, prose, actions);
+    article.append(userBlock, details, prose, actions);
     messages.append(article);
     turns.set(id, turn);
     return turn;
@@ -2175,15 +2208,85 @@
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onerror = () => reject(reader.error);
-      reader.onload = () => resolve({name:file.name,mimeType:mime(file),data:reader.result.split(',')[1]});
+      reader.onload = () => resolve({
+        name:file.name,
+        mimeType:String(file.type || mime(file) || '').toLowerCase(),
+        data:reader.result.split(',')[1]
+      });
       reader.readAsDataURL(file);
     });
   }
+  function fileFromAttachment(item) {
+    if (!item || !item.name || typeof item.data !== 'string' || !item.data) return null;
+    try {
+      const binary = atob(item.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      return new File([bytes], item.name, {
+        type:item.mimeType || 'application/octet-stream', lastModified:Date.now()
+      });
+    } catch {
+      return null;
+    }
+  }
+  function syncEditBanner() {
+    const banner = el('edit-banner');
+    if (banner) banner.hidden = !editState;
+    const cancel = el('edit-cancel');
+    if (cancel) cancel.disabled = busy;
+  }
+  function startEdit(turn) {
+    if (busy || ['running','waiting_user'].includes(status) || !session) return;
+    const data = turn?.userData;
+    if (!data?.turnId) return;
+    const draft = editState ? editState.draft : {text:input.value, files:files.slice()};
+    editState = {turnId:data.turnId, draft};
+    const text = data.text || '';
+    input.value = data.skill ? '/' + data.skill + (text ? ' ' + text : '') : text;
+    files = (data.attachments || []).map(fileFromAttachment).filter(Boolean);
+    renderFiles();
+    input.oninput();
+    closeSlashMenu();
+    syncEditBanner();
+    input.focus();
+    const end = input.value.length;
+    try { input.setSelectionRange(end, end); } catch { /* ignore */ }
+  }
+  function cancelEdit() {
+    if (!editState || busy) return;
+    const draft = editState.draft;
+    editState = null;
+    input.value = draft.text;
+    files = draft.files.slice();
+    renderFiles();
+    input.oninput();
+    closeSlashMenu();
+    syncEditBanner();
+    input.focus();
+  }
   function renderFiles() {
+    for (const url of filePreviews) {
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }
+    filePreviews = [];
     el('files').replaceChildren(...files.map((file, index) => {
-      const remove = create('button', file.name);
+      const remove = create('button');
       remove.type = 'button';
-      remove.append(icon('close'));
+      remove.title = file.name;
+      const preview = Object.hasOwn(imageFormats, extension(file.name))
+        || (typeof file.type === 'string' && IMAGE_MIMES.has(file.type));
+      if (preview) {
+        try {
+          const url = URL.createObjectURL(file);
+          filePreviews.push(url);
+          const thumb = create('img', null, 'file-thumb');
+          thumb.alt = '';
+          thumb.setAttribute('aria-hidden', 'true');
+          thumb.src = url;
+          remove.append(thumb);
+        } catch { /* ignore */ }
+      }
+      remove.append(create('span', file.name), icon('close'));
       remove.onclick = () => {
         if (busy) return;
         files.splice(index, 1);
@@ -2335,6 +2438,7 @@
     event.target.value = '';
     addFiles(selected);
   };
+  if (el('edit-cancel')) el('edit-cancel').onclick = () => cancelEdit();
 
   let pending;
   el('sak-form').onsubmit = event => {
@@ -2350,6 +2454,32 @@
     closeSlashMenu();
     followBottom = true;
     userScrollIntent = false;
+    if (editState && session) {
+      const targetTurnId = editState.turnId;
+      perform(async () => {
+        const model = el('models').value;
+        const mode = el('mode').value;
+        const level = reasoning;
+        const attachments = await Promise.all(files.map(attachment));
+        const payload = {
+          turnId:targetTurnId, message, skill, model, mode, attachments, reasoningLevel:level,
+          clientMessageId:crypto.getRandomValues(new Uint32Array(4)).join('-')
+        };
+        await request(sessionPathFor(session.id) + '/edit', payload);
+        preferredReasoning = level;
+        pending = null;
+        editState = null;
+        syncEditBanner();
+        files = [];
+        input.value = '';
+        input.oninput();
+        renderFiles();
+        const updated = await request(sessionPathFor(session.id));
+        select(updated);
+        input.focus();
+      });
+      return;
+    }
     perform(async () => {
       const model = el('models').value;
       const mode = el('mode').value;

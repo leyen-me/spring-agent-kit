@@ -42,6 +42,8 @@ final class SessionController {
 			String reasoningLevel) {}
 	record Answer(String interactionId, String answer) {}
 	record Fork(String turnId) {}
+	record Edit(String turnId, String message, String clientMessageId, String mode, String model,
+			List<AgentAttachment> attachments, String reasoningLevel, String skill) {}
 	record Pair(String message, String result, List<AgentAttachment> attachments) {
 		Pair {
 			attachments = attachments == null ? List.of()
@@ -160,6 +162,14 @@ final class SessionController {
 	@PostMapping(value = "/sessions/{id}/messages", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Map<String, String> submit(HttpServletRequest request, @PathVariable UUID id, @RequestBody SessionInput input) {
 		return Map.of("turnId", runtime.submit(owner(request), id.toString(), input));
+	}
+
+	@PostMapping(value = "/sessions/{id}/edit", consumes = MediaType.APPLICATION_JSON_VALUE)
+	Map<String, String> edit(HttpServletRequest request, @PathVariable UUID id, @RequestBody Edit body) {
+		check(body != null && body.turnId() != null && !body.turnId().isBlank());
+		SessionInput input = new SessionInput(body.message(), body.clientMessageId(), body.mode(), body.model(),
+				body.attachments(), body.reasoningLevel(), body.skill());
+		return Map.of("turnId", runtime.edit(owner(request), id.toString(), body.turnId(), input));
 	}
 
 	@PostMapping(value = "/sessions/{id}/{action:retry|cancel}", consumes = MediaType.APPLICATION_JSON_VALUE)

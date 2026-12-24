@@ -307,12 +307,31 @@ final class SessionStore implements AutoCloseable {
 					System.currentTimeMillis(), id);
 		}
 
+		void deleteTurnsFrom(String sessionId, long seq) throws SQLException {
+			update("DELETE FROM sak_turns WHERE session_id=? AND seq>=?", sessionId, seq);
+		}
+
+		void rewriteEvents(String sessionId, List<Event> events) throws SQLException {
+			update("DELETE FROM sak_events WHERE session_id=?", sessionId);
+			long eventNo = 0;
+			for (Event event : events) {
+				eventNo++;
+				insertEvent(sessionId, eventNo, new Event(eventNo, event.type(), event.turnId(), event.data()));
+			}
+			update("UPDATE sak_sessions SET event_no=? WHERE id=?", eventNo, sessionId);
+		}
+
 		Turn insert(Session session, SessionInput input) throws SQLException {
 			Turn turn = new Turn(UUID.randomUUID().toString(), session.id(), "queued", input, "");
+			long eventNo = query("SELECT event_no FROM sak_sessions WHERE id=?", rs -> rs.getLong(1), session.id())
+					.get(0);
+			long nextSeq = query("SELECT COALESCE(MAX(seq),-1)+1 FROM sak_turns WHERE session_id=?",
+					rs -> rs.getLong(1), session.id()).get(0);
 			update("""
 					INSERT INTO sak_turns(id,session_id,client_id,seq,payload,prompt)
-					SELECT ?,id,?,event_no,?,? FROM sak_sessions WHERE id=?
-					""", turn.id(), input.clientMessageId(), JSON.writeValueAsString(input), input.message(), session.id());
+					VALUES(?,?,?,?,?,?)
+					""", turn.id(), session.id(), input.clientMessageId(), Math.max(eventNo, nextSeq),
+					JSON.writeValueAsString(input), input.message());
 			emit(turn, "queued", Map.of("text", input.message()));
 			return turn;
 		}

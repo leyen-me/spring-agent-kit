@@ -137,9 +137,15 @@ textarea::placeholder { color:var(--muted) }
 #sak-send.stop { background:var(--ink); color:var(--bg) }
 #attach { width:34px; height:34px; justify-content:center; color:var(--muted) }
 #attach:hover:not(:disabled) { color:var(--ink) }
+#edit-banner { display:flex; align-items:center; gap:8px; margin:0 0 8px; padding:6px 8px 6px 10px; border:1px solid color-mix(in srgb,var(--accent-ink) 30%,var(--line)); border-radius:10px; background:var(--tint); color:var(--accent-ink); font-size:12.5px; font-weight:600 }
+#edit-banner>svg { width:15px; height:15px; flex:none }
+#edit-banner .edit-label { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+#edit-banner button { padding:3px 8px; border:1px solid color-mix(in srgb,var(--accent-ink) 28%,var(--line)); border-radius:7px; background:var(--surface); color:var(--ink); font-size:12px; font-weight:550 }
+#edit-banner button:hover:not(:disabled) { border-color:var(--accent-ink) }
 #files,.controls { flex-wrap:wrap; font-size:13px }
 #files:not(:empty) { padding:0 2px 10px }
 #files button { max-width:100%; padding:5px 8px 5px 11px; border:1px solid var(--line); background:var(--subtle); overflow-wrap:anywhere }
+#files button .file-thumb { width:22px; height:22px; flex:none; object-fit:cover; border:1px solid var(--line); border-radius:5px; background:var(--bg) }
 #files svg { width:14px; height:14px; color:var(--muted) }
 #bottom { position:absolute; top:-46px; left:calc(50% - 18px); width:36px; height:36px; z-index:5; border:1px solid var(--line); background:var(--surface); box-shadow:var(--shadow-md) }
 #bottom:hover:not(:disabled) { background:var(--surface); border-color:var(--accent-ink) }
@@ -165,7 +171,10 @@ textarea::placeholder { color:var(--muted) }
 #sak-messages { flex:1; overflow:auto; padding:18px 0 20px; scroll-padding:16px; overscroll-behavior:contain }
 #sak-messages:focus-visible { outline-offset:-3px }
 article { word-break:normal; overflow-wrap:anywhere; font-size:15px; line-height:1.75; padding:6px 0 12px }
+.user-block { display:flex; flex-direction:column; align-items:flex-end; width:fit-content; max-width:80%; margin:0 0 18px auto }
 .user { width:fit-content; max-width:80%; margin:0 0 18px auto; padding:9px 15px; white-space:normal; border:1px solid color-mix(in srgb,var(--accent) 12%,var(--line)); border-radius:18px 18px 5px; background:color-mix(in srgb,var(--tint) 45%,var(--surface)) }
+.user-block>.user { max-width:100%; margin:0 }
+.user-actions { min-height:28px; gap:2px; margin-top:2px }
 .user-skill { display:inline-flex; align-items:center; max-width:100%; margin:0 0 6px; padding:1px 8px; border:1px solid color-mix(in srgb,var(--accent-ink) 32%,var(--line)); border-radius:6px; background:var(--tint); color:var(--accent-ink); font:600 12px/1.6 var(--mono); overflow-wrap:anywhere }
 .user-skill:last-child { margin-bottom:0 }
 .user-text { white-space:pre-wrap; overflow-wrap:anywhere }
@@ -262,11 +271,11 @@ tr:last-child>td { border-bottom:0 }
 .icon-btn { padding:6px; display:inline-flex; align-items:center; justify-content:center; border-radius:8px }
 .icon-btn.copied { color:var(--accent-ink) }
 .message-actions { min-height:32px; gap:2px; margin-top:4px }
-.message-actions .msg-action { opacity:0; pointer-events:none; color:var(--muted); transition-property:background-color,color }
-.message-actions .msg-action:hover { color:var(--ink) }
-.message-actions .msg-action svg { width:16px; height:16px }
+.message-actions .msg-action,.user-actions .msg-action { opacity:0; pointer-events:none; color:var(--muted); transition-property:background-color,color }
+.message-actions .msg-action:hover,.user-actions .msg-action:hover { color:var(--ink) }
+.message-actions .msg-action svg,.user-actions .msg-action svg { width:16px; height:16px }
 article:hover .msg-action,article:focus-within .msg-action,.msg-action:focus-visible { opacity:1; pointer-events:auto }
-.message-actions .msg-action.copied { color:var(--accent-ink) }
+.message-actions .msg-action.copied,.user-actions .msg-action.copied { color:var(--accent-ink) }
 .message-actions>span.error { padding:6px 12px; border:1px solid color-mix(in srgb,var(--danger) 30%,transparent); border-radius:10px; background:color-mix(in srgb,var(--danger) 7%,transparent) }
 .message-actions .retry { margin-left:6px; padding:6px 13px; border:1px solid var(--line); color:var(--ink) }
 
@@ -349,7 +358,7 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent-ink); outlin
   #usage { font-size:11px }
   #usage:not(:empty)::before { display:none }
   #composer,article { width:calc(100% - 24px) }
-  .user { max-width:90% }
+  .user,.user-block { max-width:90% }
   .user-attachment-image,.user-attachment { max-width:100% }
   #sak-form footer { gap:4px; flex-wrap:wrap }
   #model-name { max-width:32vw; padding:6px 5px }
@@ -362,7 +371,7 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent-ink); outlin
   #sak-messages { min-height:80px }
 }
 @media (hover:none) and (pointer:coarse) {
-  .code-copy,.message-actions .msg-action { opacity:1; pointer-events:auto }
+  .code-copy,.message-actions .msg-action,.user-actions .msg-action { opacity:1; pointer-events:auto }
   #sessions button,.sak-select-option,.slash-option,.sak-dialog-actions button { min-height:42px }
 }
 

@@ -14,6 +14,7 @@ const inactiveState = {
   model:'offline', reasoningLevel:'low', updatedAt:'2025-12-31T00:00:00Z', pinned:false, archived:false
 };
 const sessionStates = [sessionState, inactiveState];
+const replayBySession = new Map();
 const sessionFor = url => {
   const match = url.match(/\/sessions\/([^/?#]+)/);
   return match ? sessionStates.find(item => item.id === decodeURIComponent(match[1])) : null;
@@ -68,6 +69,26 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     Object.assign(target, input);
     return Response.json({...target});
   }
+  if (url.includes('/sessions/') && url.endsWith('/edit') && method === 'POST') {
+    const target = sessionFor(url);
+    assert(target, 'Unknown edit session');
+    assert(input.turnId && input.message !== undefined, 'Edit payload missing target or message');
+    if (input.message === 'reject-edit') return Response.json({error:'conflict'}, {status:409});
+    if (input.model) target.model = input.model;
+    if (input.reasoningLevel) target.reasoningLevel = input.reasoningLevel;
+    const turnId = 'edited-turn';
+    const reply = 'Edited reply';
+    replayBySession.set(target.id, [
+      {id:1, type:'user', turnId, data:{
+        text:input.message || '', attachments:input.attachments || [],
+        skill:input.skill || '', model:input.model || target.model
+      }},
+      {id:2, type:'delta', turnId, data:{text:reply}},
+      {id:3, type:'final', turnId, data:{text:reply}},
+      {id:4, type:'done', turnId, data:{text:reply}}
+    ]);
+    return Response.json({turnId});
+  }
   if (url.includes('/sessions/') && url.endsWith('/export') && method === 'GET') {
     const target = sessionFor(url);
     assert(target, 'Unknown export session');
@@ -89,9 +110,19 @@ window.EventSource = class {
     assert(url.endsWith('/events'), 'Expected session stream');
     assert(!connection, 'Duplicate subscription');
     connection = this;
+    const match = url.match(/\/sessions\/([^/?#]+)\/events/);
+    const id = match ? decodeURIComponent(match[1]) : '';
+    const replay = replayBySession.get(id);
+    if (replay) {
+      replayBySession.delete(id);
+      setTimeout(() => {
+        if (connection !== this) return;
+        for (const event of replay) this.emit(event.id, event.type, event.data, event.turnId);
+      }, 0);
+    }
   }
   close() { if (connection === this) connection = null; }
-  emit(id, type, data) {
-    this.onmessage({data:JSON.stringify({id, type, turnId:'turn', data})});
+  emit(id, type, data, turnId = 'turn') {
+    this.onmessage({data:JSON.stringify({id, type, turnId, data})});
   }
 };
