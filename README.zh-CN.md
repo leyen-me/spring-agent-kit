@@ -228,6 +228,7 @@ AgentService agentService(MyDeps deps) {
 | PATCH | `/sessions/{id}` | 修改 `title`、`pinned`、`archived`，也可修改 `reasoningLevel` |
 | POST | `/sessions/{id}/messages` | 发送 `message` 和唯一的 `clientMessageId`，可指定 `mode`（`queue` 或 `steer`）、`model`、`reasoningLevel`、`skill`、`attachments` |
 | POST | `/sessions/{id}/edit` | 原地编辑轮次：传 `turnId` 以及与 `/messages` 相同的字段（`message`、新的 `clientMessageId`、`mode`、`model`、`reasoningLevel`、`skill`、`attachments`）；删除目标轮次及其之后的全部轮次与事件并保留更早历史，会话运行中或存在排队/运行中轮次时返回 409 |
+| DELETE | `/sessions/{id}/queued/{turnId}` | 移除尚未执行的排队轮次；不存在返回 404，正在运行、已插话或非排队状态返回 409；同时为该 `turnId` 发出 `cancelled` 事件 |
 | GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
 | POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
 | POST | `/sessions/{id}/cancel`、`/retry` | 在指定会话执行操作 |
@@ -237,6 +238,8 @@ AgentService agentService(MyDeps deps) {
 `/agents` 返回 `id`、`name`、`models`、`defaultModel`、`modelMetadata` 和 `skills`；`modelMetadata` 以模型名为键，值为 `{id, reasoningLevels, contextLength, outputLength, vision}`，`skills` 为按 Agent 配置顺序排列的 `[{"name","description"}]`。宿主默认 Agent 即使没有可选 `models`，也会返回宿主模型默认名及其元数据；没有启用 Skill 时 `skills` 为空数组。
 
 创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。消息可显式指定 `skill`，必须是该 Agent 已启用 Skill 名称之一（未知时返回 400），当前用户消息会附加该 Skill 的完整 `SKILL.md` 正文及明确标记，模型应直接遵循其指令，仅在需要参考文件或模板时再调用 `load_skill`；此时 `message` 可以为空，否则仍要求非空。前端输入 `/` 可打开 Skill 选择菜单。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
+
+`queued` 事件包含 `text`、`skill`、`mode`、`model`、`reasoningLevel` 与 `attachments`，供客户端展示待处理轮次及恢复编辑。`DELETE /sessions/{id}/queued/{turnId}` 会原子地删除仍处于 `queued` 状态的轮次，并为该 `turnId` 追加 `cancelled` 事件；正在运行的任务不受影响，下一个排队轮次会正常调度。运行中、已插话、已完成或其他非排队轮次返回 409，轮次或会话不存在返回 404。前端在可折叠队列面板中展示待处理项，并在收到对应的 `cancelled`、`user` 或 `steered` 事件时移除。
 
 每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。每个暴露给模型的工具 Schema 都会包含必填的 `__description` 参数；若工具已自行定义该保留属性，则保持 Schema 不变且不生成展示用描述。系统提示要求模型每次调用都提供一句用户语言简述，框架会在策略检查、权限确认和实际执行前移除注入的 `__description`。业务参数中的 `description` 不受影响，会原样传递给工具。`tool` 事件 `data` 包含 `id`、`name`、`status`、`arguments`（不含注入 `__description` 的清理后 JSON 参数字符串），并在存在时包含 `description`；`permission` 交互也会在存在时包含 `description`。内置聊天界面会显示 `description` 而非原始工具名，缺失时回退显示工具名。终态 `succeeded`、`failed`、`denied`、`timeout` 还包含 `result`（返回给模型的输出或失败说明）。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 

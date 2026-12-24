@@ -69,6 +69,19 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     Object.assign(target, input);
     return Response.json({...target});
   }
+  if (url.includes('/sessions/') && url.includes('/queued/') && method === 'DELETE') {
+    const match = url.match(/\/sessions\/([^/?#]+)\/queued\/([^/?#]+)/);
+    const target = sessionFor(url);
+    assert(match && target, 'Unknown queued session');
+    const turnId = decodeURIComponent(match[2]);
+    if (turnId === 'reject-queued') return Response.json({error:'conflict'}, {status:409});
+    const event = {id:++serverEventId, type:'cancelled', turnId, data:{text:''}};
+    const replay = replayBySession.get(target.id) || [];
+    replay.push(event);
+    replayBySession.set(target.id, replay);
+    if (connection) connection.emit(event.id, event.type, event.data, event.turnId);
+    return Response.json({accepted:true});
+  }
   if (url.includes('/sessions/') && url.endsWith('/edit') && method === 'POST') {
     const target = sessionFor(url);
     assert(target, 'Unknown edit session');
@@ -105,6 +118,7 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
   throw new Error('Unexpected endpoint ' + url);
 };
 let connection;
+let serverEventId = 1000;
 window.EventSource = class {
   constructor(url) {
     assert(url.endsWith('/events'), 'Expected session stream');

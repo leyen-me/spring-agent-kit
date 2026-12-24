@@ -153,6 +153,32 @@ final class SessionRuntime implements AutoCloseable {
 		return newTurnId;
 	}
 
+	synchronized void removeQueued(String owner, String id, String turnId) {
+		if (closed) {
+			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
+		}
+		if (turnId == null || turnId.isBlank()) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+		}
+		store.transaction(db -> {
+			db.owned(owner, id);
+			var turns = db.query("SELECT * FROM sak_turns WHERE session_id=? AND id=?", Db::turn, id, turnId);
+			if (turns.isEmpty()) {
+				throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+			}
+			Turn turn = turns.get(0);
+			if (!"queued".equals(turn.state()) || db.deleteQueuedTurn(id, turnId) != 1) {
+				throw conflict();
+			}
+			db.emit(turn, "cancelled", Map.of("text", ""));
+			if (!active.containsKey(id)) {
+				db.status(id, "idle");
+			}
+			return null;
+		});
+		schedule(owner, id);
+	}
+
 	private static Map<String, Object> userEvent(SessionInput input) {
 		Map<String, Object> data = new HashMap<>();
 		data.put("text", input.message());

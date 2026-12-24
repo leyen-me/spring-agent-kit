@@ -486,6 +486,9 @@
     copy:['复制','Copy'], copied:['已复制','Copied'], retry:['重试','Retry'], fork:['从此处分支','Branch here'],
     editMessage:['编辑消息','Edit message'], editing:['正在编辑消息','Editing message'],
     cancelEdit:['取消编辑','Cancel edit'],
+    queueTitle:['待处理队列','Pending queue'], editQueued:['重新编辑','Edit again'],
+    removeQueued:['移除','Remove'], queueUnavailable:['队列项已执行或不存在','Queued item was already processed or is unavailable'],
+    collapsePanel:['折叠','Collapse'], expandPanel:['展开','Expand'],
     welcome:['今天想做点什么？','How can I help today?'], loading:['加载中…','Loading…'],
     failed:['操作失败，请重试','Request failed. Try again'], reconnect:['正在重新连接…','Reconnecting…'],
     running:['运行中','Running'], waiting_user:['等待确认','Waiting'], paused:['已暂停','Paused'], error:['出错','Error'],
@@ -636,7 +639,7 @@
     let active = 0;
     let typeahead = '';
     let typeTimer;
-    const controller = {sync, close};
+    const controller = {sync, close, reposition: () => { if (!list.hidden) positionList(); }};
     selectControllers.set(select, controller);
 
     function selectedOption() {
@@ -772,9 +775,18 @@
     if (openSelect && !event.target.closest?.('.sak-select')) closeSelects(null);
   }, true);
   document.addEventListener('scroll', event => {
-    if (openSelect && !event.target.closest?.('.sak-select-list')) closeSelects(null);
+    if (!openSelect) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest?.('#sak-messages')) {
+      openSelect.reposition();
+      return;
+    }
+    if (target instanceof Element && target.closest?.('.sak-select-list')) return;
+    closeSelects(null);
   }, true);
-  window.addEventListener('resize', () => closeSelects(null));
+  window.addEventListener('resize', () => {
+    if (openSelect) openSelect.reposition();
+  });
 
   const dialogStack = [];
   const dialogRoots = Array.from(app.querySelectorAll('.sak-dialog-backdrop'));
@@ -957,14 +969,21 @@
   let renameTarget = null;
   let editState = null;
   let filePreviews = [];
+  let queueCollapsed = false;
+  let interactionCollapsed = false;
   const sessionItems = new WeakMap();
   const sessionPath = () => '/sessions/' + encodeURIComponent(session.id);
   const sessionPathFor = id => '/sessions/' + encodeURIComponent(id);
 
   async function request(path, body, method = body ? 'POST' : 'GET') {
-    const headers = body ? jsonHeaders('application/json') : {Accept:'application/json'};
+    const headers = body != null ? jsonHeaders('application/json') : {Accept:'application/json'};
+    if (method !== 'GET' && body == null) {
+      const csrf = document.querySelector('meta[name=csrf]');
+      if (csrf) headers[csrf.dataset.header] = csrf.content;
+    }
     const response = await fetch(api + path, {
-      method, headers, body:JSON.stringify(body), signal:AbortSignal.timeout(30000), mode:'same-origin'
+      method, headers, body:body == null ? undefined : JSON.stringify(body),
+      signal:AbortSignal.timeout(30000), mode:'same-origin'
     });
     if (!response.ok) throw new Error(t('failed') + ' (HTTP ' + response.status + ')');
     const result = await response.text();
@@ -1507,6 +1526,14 @@
     updateUsage();
   };
 
+  function updateMode() {
+    const running = ['running','waiting_user'].includes(status);
+    const show = running && !!input.value.trim();
+    el('mode').hidden = !show;
+    if (!show || files.length) el('mode').value = 'queue';
+    el('mode').disabled = files.length > 0;
+    syncSelect(el('mode'));
+  }
   function updateSend() {
     const send = el('sak-send');
     const running = ['running','waiting_user'].includes(status);
@@ -1525,9 +1552,7 @@
     if (busy) closeSlashMenu();
     if (busy) setDrop(false);
     const running = ['running','waiting_user'].includes(status);
-    el('mode').hidden = !running;
-    if (!running || files.length) el('mode').value = 'queue';
-    el('mode').disabled = files.length > 0;
+    updateMode();
     el('agents').disabled = busy || !!session;
     updateSend();
     for (const id of ['attach','models','reasoning','new','quick','manage','title','import']) el(id).disabled = busy;
@@ -1535,6 +1560,7 @@
     for (const item of turns.values()) {
       if (item.editButton) item.editButton.disabled = busy || running;
     }
+    for (const node of el('queue-list')?.querySelectorAll('.queue-action') || []) node.disabled = busy;
     if (el('edit-cancel')) el('edit-cancel').disabled = busy;
     syncEditBanner();
     input.readOnly = busy;
@@ -1552,7 +1578,8 @@
     session = normalizeSession(item);
     turns.clear();
     queued.clear();
-    el('queued').replaceChildren();
+    renderQueued();
+    interactionCollapsed = false;
     usage = [0,0,0,0];
     lastUsage = null;
     updateUsage();
@@ -1943,45 +1970,77 @@
       detail.append(resultSection);
     }
   }
+  function syncInteractionToggle() {
+    const panel = el('interaction');
+    if (!panel) return;
+    const toggle = panel.querySelector('.panel-toggle');
+    const body = el('interaction-body');
+    if (!toggle || !body) return;
+    toggle.setAttribute('aria-expanded', String(!interactionCollapsed));
+    body.hidden = interactionCollapsed;
+    const title = t(panel.dataset.type || 'question');
+    const label = title + ' · ' + t(interactionCollapsed ? 'expandPanel' : 'collapsePanel');
+    toggle.title = label;
+    toggle.setAttribute('aria-label', label);
+  }
   function interaction(type, data) {
     const panel = el('interaction');
     panel.hidden = false;
     panel.dataset.type = type;
-    panel.replaceChildren(create('strong', t(type)));
+    interactionCollapsed = false;
+    const header = create('button', null, 'panel-toggle');
+    header.type = 'button';
+    header.setAttribute('aria-expanded', 'true');
+    header.setAttribute('aria-controls', 'interaction-body');
+    const title = create('span', t(type), 'panel-title');
+    const chevron = create('span', null, 'panel-chevron');
+    chevron.append(icon('chevron'));
+    header.append(title, chevron);
+    header.onclick = () => {
+      interactionCollapsed = !interactionCollapsed;
+      syncInteractionToggle();
+    };
+    const body = create('div', null, 'panel-body');
+    body.id = 'interaction-body';
+    panel.replaceChildren(header, body);
     const answer = value => request(sessionPath() + '/answers', {interactionId:data.interactionId,answer:value});
     if (type === 'permission') {
       const description = typeof data?.description === 'string' ? data.description.trim() : '';
       const name = typeof data?.name === 'string' ? data.name : '';
-      if (description) panel.append(create('p', description, 'permission-description'));
-      panel.append(create('div', name, description ? 'permission-tool' : ''), create('pre', formatJson(data.arguments)),
+      if (description) body.append(create('p', description, 'permission-description'));
+      body.append(create('div', name, description ? 'permission-tool' : ''), create('pre', formatJson(data.arguments)),
         button(t('allow'), () => {
           if (!el('confirm').checked || window.confirm(t('approve'))) return answer('allow');
         }), button(t('deny'), () => answer('deny')));
     } else {
-      panel.append(create('p', data.question));
-      for (const option of data.options || []) panel.append(button(option, () => answer(option)));
+      body.append(create('p', data.question));
+      for (const option of data.options || []) body.append(button(option, () => answer(option)));
       const field = create('input');
       label(field, 'answer');
       const submit = button(t('question'), () => field.value.trim() && answer(field.value.trim()));
       field.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit.click(); };
-      panel.append(create('br'), field, submit);
+      body.append(create('br'), field, submit);
     }
+    syncInteractionToggle();
   }
   let refresh;
   const BREAK_EVENTS = new Set(['tool','task','plan','steered','compaction','permission','question',
     'answered','final','done','error','cancelled']);
   function receive({type, data, turnId}) {
     const follow = followBottom;
-    if (type === 'queued') queued.set(turnId, data.text);
-    if (type === 'steered' || type === 'user' || type === 'cancelled') queued.delete(turnId);
-    if (['user','queued','steered','cancelled'].includes(type)) {
-      el('queued').textContent = queued.size ? t('queued') + ' (' + queued.size + ') · ' + queued.values().next().value : '';
+    if (type === 'queued') {
+      queued.set(turnId, normalizeQueuedItem(turnId, data));
+      renderQueued();
+      return;
     }
-    if (type === 'queued') return;
+    if (type === 'steered' || type === 'user' || type === 'cancelled') {
+      if (queued.delete(turnId)) renderQueued();
+    }
     if (type === 'error' && queued.has(turnId)) {
-      newTurn(turnId, queued.get(turnId));
+      const item = queued.get(turnId);
+      newTurn(turnId, item.text, item.attachments, item.skill);
       queued.delete(turnId);
-      el('queued').textContent = queued.size ? t('queued') + ' (' + queued.size + ')' : '';
+      renderQueued();
     }
     if (type === 'user') {
       newTurn(turnId, data?.text ?? '', data?.attachments, typeof data?.skill === 'string' ? data.skill : '');
@@ -2264,6 +2323,166 @@
     syncEditBanner();
     input.focus();
   }
+  function normalizeQueuedItem(turnId, data) {
+    return {
+      turnId,
+      text:typeof data?.text === 'string' ? data.text : '',
+      skill:typeof data?.skill === 'string' ? data.skill.trim() : '',
+      mode:data?.mode === 'steer' ? 'steer' : 'queue',
+      model:typeof data?.model === 'string' ? data.model : '',
+      reasoningLevel:typeof data?.reasoningLevel === 'string' ? data.reasoningLevel : '',
+      attachments:userAttachments(data?.attachments).filter(item => item.data)
+        .map(item => ({name:item.name, mimeType:item.mimeType, data:item.data}))
+    };
+  }
+  function syncQueueToggle() {
+    const toggle = el('queue-toggle');
+    const list = el('queue-list');
+    if (!toggle || !list) return;
+    toggle.setAttribute('aria-expanded', String(!queueCollapsed));
+    const label = t('queueTitle') + ' · ' + t(queueCollapsed ? 'expandPanel' : 'collapsePanel');
+    toggle.title = label;
+    toggle.setAttribute('aria-label', label);
+    list.hidden = queueCollapsed;
+  }
+  function queueItemNode(item, index) {
+    const row = create('div', null, 'queue-item');
+    row.dataset.turnId = item.turnId;
+    const head = create('div', null, 'queue-item-head');
+    head.append(create('span', String(index + 1), 'queue-order'));
+    const mode = create('span', t(item.mode), 'queue-mode');
+    mode.dataset.mode = item.mode;
+    head.append(mode);
+    if (item.skill) {
+      const tag = create('span', '/' + item.skill, 'user-skill queue-skill');
+      tag.title = '/' + item.skill;
+      head.append(tag);
+    }
+    const actions = create('div', null, 'queue-item-actions');
+    const edit = create('button');
+    edit.type = 'button';
+    edit.className = 'queue-action';
+    edit.dataset.action = 'edit';
+    edit.append(icon('edit'), create('span', t('editQueued')));
+    edit.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      editQueuedItem(item);
+    };
+    const remove = create('button');
+    remove.type = 'button';
+    remove.className = 'queue-action';
+    remove.dataset.action = 'remove';
+    remove.append(icon('ban'), create('span', t('removeQueued')));
+    remove.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      removeQueuedItem(item);
+    };
+    actions.append(edit, remove);
+    head.append(actions);
+    row.append(head);
+    const valid = item.attachments || [];
+    if (valid.length) {
+      const box = create('div', null, 'queue-attachments');
+      for (const attachment of valid) {
+        const imageMime = typeof attachment.mimeType === 'string'
+          && IMAGE_MIMES.has(attachment.mimeType.toLowerCase());
+        if (imageMime && /^[A-Za-z0-9+/=]+$/.test(attachment.data || '')) {
+          const image = create('img', null, 'queue-attachment-image');
+          image.alt = attachment.name;
+          image.loading = 'lazy';
+          image.setAttribute('src', 'data:' + attachment.mimeType.toLowerCase() + ';base64,' + attachment.data);
+          box.append(image);
+        } else {
+          const chip = create('span', null, 'queue-attachment');
+          chip.title = attachment.name;
+          chip.append(icon('attach'), create('span', attachment.name));
+          box.append(chip);
+        }
+      }
+      row.append(box);
+    }
+    if (item.text) row.append(create('div', item.text, 'queue-text'));
+    return row;
+  }
+  function renderQueued() {
+    const panel = el('queue-panel');
+    const list = el('queue-list');
+    if (!panel || !list) return;
+    const items = Array.from(queued.values());
+    if (!items.length) {
+      queueCollapsed = false;
+      panel.hidden = true;
+      list.replaceChildren();
+      syncQueueToggle();
+      return;
+    }
+    panel.hidden = false;
+    const count = el('queue-count');
+    if (count) count.textContent = '(' + items.length + ')';
+    list.replaceChildren(...items.map((item, index) => queueItemNode(item, index)));
+    for (const node of list.querySelectorAll('.queue-action')) node.disabled = busy;
+    syncQueueToggle();
+  }
+  function removeQueuedItem(item) {
+    if (busy || !session?.id || !item?.turnId) return;
+    perform(async () => {
+      try {
+        await request(sessionPathFor(session.id) + '/queued/' + encodeURIComponent(item.turnId), null, 'DELETE');
+      } catch (error) {
+        if (/\(HTTP (409|404)\)/.test(error.message || '')) {
+          queued.delete(item.turnId);
+          renderQueued();
+          notice(t('queueUnavailable'), true);
+          return;
+        }
+        throw error;
+      }
+      queued.delete(item.turnId);
+      renderQueued();
+    });
+  }
+  function editQueuedItem(item) {
+    if (busy || !session?.id || !item?.turnId) return;
+    perform(async () => {
+      try {
+        await request(sessionPathFor(session.id) + '/queued/' + encodeURIComponent(item.turnId), null, 'DELETE');
+      } catch (error) {
+        if (/\(HTTP (409|404)\)/.test(error.message || '')) {
+          queued.delete(item.turnId);
+          renderQueued();
+          notice(t('queueUnavailable'), true);
+          return;
+        }
+        throw error;
+      }
+      queued.delete(item.turnId);
+      renderQueued();
+      editState = null;
+      syncEditBanner();
+      const text = item.text || '';
+      input.value = item.skill ? '/' + item.skill + (text ? ' ' + text : '') : text;
+      files = (item.attachments || []).map(fileFromAttachment).filter(Boolean);
+      renderFiles();
+      input.oninput();
+      closeSlashMenu();
+      if (!el('mode').hidden) {
+        el('mode').value = item.mode;
+        syncSelect(el('mode'));
+      }
+      input.focus();
+      const end = input.value.length;
+      try { input.setSelectionRange(end, end); } catch { /* ignore */ }
+    });
+  }
+  if (el('queue-toggle')) {
+    el('queue-toggle').onclick = () => {
+      if (!queued.size) return;
+      queueCollapsed = !queueCollapsed;
+      syncQueueToggle();
+    };
+  }
   function renderFiles() {
     for (const url of filePreviews) {
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }
@@ -2514,6 +2733,7 @@
   input.oninput = () => {
     input.style.height = 'auto';
     input.style.height = input.scrollHeight + 'px';
+    updateMode();
     updateSend();
     updateSlashMenu();
   };

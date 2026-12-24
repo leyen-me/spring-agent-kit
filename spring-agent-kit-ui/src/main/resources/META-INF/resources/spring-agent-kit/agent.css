@@ -84,7 +84,7 @@ aside strong { font-size:14.5px; font-weight:650; letter-spacing:-.2px }
 .search input { flex:1; width:100%; padding:7px 0; background:transparent; color:var(--ink); font-size:13.5px; border:0; border-radius:0; outline:0; box-shadow:none; appearance:none; -webkit-appearance:none; -webkit-tap-highlight-color:transparent }
 .search input:focus,.search input:focus-visible,.search input:active { border:0; outline:none; outline-offset:0; box-shadow:none }
 .search input:-webkit-autofill,.search input:-webkit-autofill:hover,.search input:-webkit-autofill:focus { -webkit-text-fill-color:var(--ink); -webkit-box-shadow:0 0 0 1000px var(--surface) inset; box-shadow:0 0 0 1000px var(--surface) inset; transition:background-color 9999s ease-out 0s; caret-color:var(--ink) }
-.search input::placeholder,select,small,.controls,#status,.process,#queued { color:var(--muted) }
+.search input::placeholder,select,small,.controls,#status,.process { color:var(--muted) }
 .search input::-webkit-search-cancel-button,.search input::-webkit-search-decoration,.search input::-webkit-search-results-button,.search input::-webkit-search-results-decoration { -webkit-appearance:none; appearance:none; display:none }
 #clear-query { padding:3px; border-radius:50%; color:var(--muted) }
 #clear-query svg { width:14px; height:14px }
@@ -149,23 +149,47 @@ textarea::placeholder { color:var(--muted) }
 #files svg { width:14px; height:14px; color:var(--muted) }
 #bottom { position:absolute; top:-46px; left:calc(50% - 18px); width:36px; height:36px; z-index:5; border:1px solid var(--line); background:var(--surface); box-shadow:var(--shadow-md) }
 #bottom:hover:not(:disabled) { background:var(--surface); border-color:var(--accent-ink) }
-#status,#queued { text-align:center; font-size:13px; overflow-wrap:anywhere }
-#status:not(:empty),#queued:not(:empty) { padding-bottom:8px }
+#status { text-align:center; font-size:13px; overflow-wrap:anywhere }
+#status:not(:empty) { padding-bottom:8px }
 #status:not(:empty):not(.error):not(:has(*))::before { content:""; display:inline-block; width:11px; height:11px; margin-right:7px; vertical-align:-1px; border:1.5px solid var(--line); border-top-color:var(--accent-ink); border-radius:50% }
 #status button { display:inline-flex; margin-left:6px; border:1px solid var(--line) }
 
-/* Approval and question panel */
-#interaction { margin-bottom:10px; padding:14px 16px; max-height:32dvh; overflow:auto; overflow-wrap:anywhere; border:1px solid color-mix(in srgb,var(--accent-ink) 35%,var(--line)); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-md) }
-#interaction>strong { display:flex; align-items:center; gap:8px; margin-bottom:6px }
-#interaction>strong::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent-ink); box-shadow:var(--ring) }
+/* Composer panels: pending queue and approval/question */
+#queue-panel,#interaction { margin-bottom:10px; overflow:hidden; overflow-wrap:anywhere; border:1px solid color-mix(in srgb,var(--accent-ink) 35%,var(--line)); border-radius:14px; background:var(--surface); box-shadow:var(--shadow-md) }
+.panel-toggle { display:flex; width:100%; align-items:center; gap:8px; padding:10px 12px; border-radius:0; text-align:left; font-weight:600; color:var(--ink) }
+.panel-toggle:hover:not(:disabled) { background:var(--hover) }
+.panel-title { display:flex; align-items:center; gap:8px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.panel-title::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent-ink); box-shadow:var(--ring); flex:none }
+#queue-count { color:var(--muted); font-size:12px; font-weight:550; flex:none }
+.panel-chevron { display:inline-flex; align-items:center; justify-content:center; margin-left:auto; color:var(--muted); flex:none }
+.panel-chevron svg { width:15px; height:15px; transition:transform .18s var(--ease) }
+.panel-toggle[aria-expanded=false] .panel-chevron svg { transform:rotate(-90deg) }
+.panel-body { padding:0 14px 12px; max-height:min(220px,32dvh); overflow-y:auto; overscroll-behavior:contain; overflow-wrap:anywhere }
 #interaction p { margin:4px 0 }
-#interaction pre { margin:8px 0; padding:9px 12px; font-size:12px; border:1px solid var(--line); background:var(--subtle) }
+#interaction .panel-body pre { margin:8px 0; padding:9px 12px; font-size:12px; border:1px solid var(--line); background:var(--subtle) }
 #interaction .permission-description { margin:6px 0 2px; color:var(--ink); font-weight:550 }
 #interaction .permission-tool { margin:2px 0; color:var(--muted); font:12px/1.6 var(--mono) }
-#interaction button { display:inline-flex; margin:6px 6px 0 0; padding:6px 14px; border:1px solid var(--line); font-weight:550 }
-#interaction[data-type=permission] button:first-of-type { border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
-#interaction button:hover:not(:disabled) { border-color:var(--accent-ink) }
-#interaction input { min-width:min(280px,100%); margin:6px 6px 0 0; padding:6px 11px; border:1px solid var(--line); border-radius:9px; background:var(--bg) }
+#interaction .panel-body button { display:inline-flex; margin:6px 6px 0 0; padding:6px 14px; border:1px solid var(--line); font-weight:550 }
+#interaction[data-type=permission] .panel-body button:first-of-type { border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
+#interaction .panel-body button:hover:not(:disabled) { border-color:var(--accent-ink) }
+#interaction .panel-body input { min-width:min(280px,100%); margin:6px 6px 0 0; padding:6px 11px; border:1px solid var(--line); border-radius:9px; background:var(--bg) }
+#queue-list { display:flex; flex-direction:column; gap:8px }
+.queue-item { display:flex; flex-direction:column; gap:6px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:var(--subtle) }
+.queue-item-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0 }
+.queue-order { display:inline-flex; align-items:center; justify-content:center; min-width:20px; height:20px; padding:0 5px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:11px; font-weight:650 }
+.queue-mode { padding:1px 7px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:11.5px; font-weight:600 }
+.queue-mode[data-mode=steer] { color:var(--accent-ink); border-color:color-mix(in srgb,var(--accent-ink) 35%,var(--line)); background:var(--tint) }
+.queue-item-head .user-skill { margin:0 }
+.queue-item-actions { display:flex; align-items:center; gap:4px; margin-left:auto; flex-wrap:wrap }
+.queue-item-actions button { display:inline-flex; align-items:center; gap:4px; padding:3px 7px; border:1px solid var(--line); border-radius:7px; background:var(--surface); color:var(--muted); font-size:11.5px; font-weight:550 }
+.queue-item-actions button:hover:not(:disabled) { color:var(--ink); border-color:var(--accent-ink) }
+.queue-item-actions button svg { width:13px; height:13px }
+.queue-text { color:var(--ink); font-size:13px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere }
+.queue-attachments { display:flex; flex-wrap:wrap; gap:6px; max-width:100%; min-width:0 }
+.queue-attachment-image { display:block; width:auto; max-width:min(180px,100%); max-height:90px; object-fit:cover; border:1px solid var(--line); border-radius:8px; background:var(--bg) }
+.queue-attachment { display:inline-flex; align-items:center; gap:5px; max-width:min(220px,100%); min-width:0; padding:4px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface); font-size:12px }
+.queue-attachment svg { width:13px; height:13px; color:var(--muted) }
+.queue-attachment span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 
 /* Messages */
 #sak-messages { flex:1; overflow:auto; padding:18px 0 20px; scroll-padding:16px; overscroll-behavior:contain }
@@ -392,7 +416,7 @@ article[data-state=running] .timeline>.content-block:last-child>:is(ul,ol):last-
 @media (prefers-reduced-motion:no-preference) {
   main:not(.empty) #composer { animation:settle .28s var(--ease) }
   .empty #welcome,.empty #suggestions { animation:rise .4s var(--ease) both }
-  .user,.tool-row,.reasoning-block,.content-block,#interaction,.message-actions>span.error { animation:rise .26s var(--ease) both }
+  .user,.tool-row,.reasoning-block,.content-block,#interaction,#queue-panel,.message-actions>span.error { animation:rise .26s var(--ease) both }
   #slash-menu,.sak-select-list,#session-menu,.sak-dialog,#bottom { animation:rise .18s var(--ease) }
   .tool-row[open]>.tool-detail,.process[open]>div { animation:fade .2s ease }
   #shade,.sak-dialog-backdrop { animation:fade .2s ease }

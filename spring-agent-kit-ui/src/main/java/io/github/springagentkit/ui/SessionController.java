@@ -19,6 +19,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -170,6 +171,12 @@ final class SessionController {
 		SessionInput input = new SessionInput(body.message(), body.clientMessageId(), body.mode(), body.model(),
 				body.attachments(), body.reasoningLevel(), body.skill());
 		return Map.of("turnId", runtime.edit(owner(request), id.toString(), body.turnId(), input));
+	}
+
+	@DeleteMapping("/sessions/{id}/queued/{turnId}")
+	Map<String, Boolean> removeQueued(HttpServletRequest request, @PathVariable UUID id, @PathVariable String turnId) {
+		runtime.removeQueued(owner(request), id.toString(), turnId);
+		return Map.of("accepted", true);
 	}
 
 	@PostMapping(value = "/sessions/{id}/{action:retry|cancel}", consumes = MediaType.APPLICATION_JSON_VALUE)

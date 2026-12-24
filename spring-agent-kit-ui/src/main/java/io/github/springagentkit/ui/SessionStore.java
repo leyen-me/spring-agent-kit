@@ -311,6 +311,10 @@ final class SessionStore implements AutoCloseable {
 			update("DELETE FROM sak_turns WHERE session_id=? AND seq>=?", sessionId, seq);
 		}
 
+		int deleteQueuedTurn(String sessionId, String turnId) throws SQLException {
+			return update("DELETE FROM sak_turns WHERE session_id=? AND id=? AND state='queued'", sessionId, turnId);
+		}
+
 		void rewriteEvents(String sessionId, List<Event> events) throws SQLException {
 			update("DELETE FROM sak_events WHERE session_id=?", sessionId);
 			long eventNo = 0;
@@ -332,7 +336,9 @@ final class SessionStore implements AutoCloseable {
 					VALUES(?,?,?,?,?,?)
 					""", turn.id(), session.id(), input.clientMessageId(), Math.max(eventNo, nextSeq),
 					JSON.writeValueAsString(input), input.message());
-			emit(turn, "queued", Map.of("text", input.message()));
+			emit(turn, "queued", Map.of("text", input.message(), "skill", input.skill(), "mode", input.mode(),
+					"model", input.model(), "reasoningLevel", input.reasoningLevel(),
+					"attachments", input.attachments()));
 			return turn;
 		}
 

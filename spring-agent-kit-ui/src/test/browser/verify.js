@@ -387,6 +387,8 @@
   const send = byId('sak-send');
   assert(send.dataset.action === 'stop' && send.type === 'button' && !send.disabled, 'Running empty composer should show stop');
   assert(send.classList.contains('stop') && send.querySelector('svg') && send.title, 'Stop state should be styled and accessible');
+  assert(byId('mode').hidden && byId('mode').previousElementSibling.hidden,
+    'Mode selector should be hidden while running with empty input');
   const messagesBeforeCancel = count('/messages');
   send.click();
   await tick();
@@ -396,25 +398,58 @@
   field.dispatchEvent(new Event('input'));
   assert(send.dataset.action === 'send' && send.type === 'submit' && !send.disabled,
     'Typing while running should restore send mode');
-  assert(!byId('mode').hidden, 'Mode selector should remain visible while running');
+  assert(!byId('mode').hidden && !byId('mode').previousElementSibling.hidden,
+    'Mode selector should remain visible while running');
   field.value = '';
   field.dispatchEvent(new Event('input'));
   assert(send.dataset.action === 'stop' && send.type === 'button' && !send.disabled,
     'Clearing input while running should restore stop mode');
+  assert(byId('mode').hidden && byId('mode').value === 'queue',
+    'Clearing input while running should hide and reset the mode selector');
   connection.emit(2, 'question', {question:'Period?', options:['Month'], interactionId:'q'});
-  byId('interaction').querySelector('button').click();
+  const questionPanel = byId('interaction');
+  const questionToggle = questionPanel.querySelector('.panel-toggle');
+  const questionBody = byId('interaction-body');
+  assert(questionToggle && questionToggle.getAttribute('aria-controls') === 'interaction-body'
+    && questionToggle.getAttribute('aria-expanded') === 'true' && !questionBody.hidden,
+    'New question panel should default expanded with collapsible header');
+  assert(getComputedStyle(questionBody).overflowY === 'auto'
+    && getComputedStyle(questionBody).maxHeight !== 'none',
+    'Interaction body should be height-limited and scrollable');
+  questionToggle.click();
+  assert(questionToggle.getAttribute('aria-expanded') === 'false' && questionBody.hidden,
+    'Interaction toggle should collapse the panel body');
+  questionToggle.click();
+  assert(questionToggle.getAttribute('aria-expanded') === 'true' && !questionBody.hidden,
+    'Interaction toggle should expand the panel body');
+  questionBody.querySelector('button').click();
   await tick();
+  questionToggle.click();
   connection.emit(3, 'answered', {interactionId:'q'});
+  const longPermissionArgs = {range:'May'};
+  for (let i = 0; i < 80; i++) longPermissionArgs['field' + i] = 'value' + i;
   connection.emit(4, 'permission', {
-    name:'report', description:'生成月度报告', arguments:{range:'May'}, interactionId:'p'
+    name:'report', description:'生成月度报告', arguments:longPermissionArgs, interactionId:'p'
   });
   const permissionPanel = byId('interaction');
+  const permissionToggle = permissionPanel.querySelector('.panel-toggle');
+  const permissionBody = byId('interaction-body');
+  assert(permissionToggle.getAttribute('aria-expanded') === 'true' && !permissionBody.hidden,
+    'New permission interaction should reset to expanded');
   assert(permissionPanel.querySelector('.permission-description')?.textContent === '生成月度报告',
     'Permission description missing from interaction panel');
   assert(permissionPanel.querySelector('.permission-tool')?.textContent === 'report'
     && permissionPanel.querySelector('pre')?.textContent.includes('May'),
     'Permission panel should keep tool name and arguments visible');
-  permissionPanel.querySelector('button').click();
+  assert(getComputedStyle(permissionBody).overflowY === 'auto'
+    && permissionBody.scrollHeight > permissionBody.clientHeight,
+    'Long permission content should scroll inside the interaction body');
+  permissionToggle.click();
+  assert(permissionToggle.getAttribute('aria-expanded') === 'false' && permissionBody.hidden,
+    'Permission panel should collapse while keeping its header');
+  permissionToggle.click();
+  assert(!permissionBody.hidden, 'Permission panel should expand again');
+  permissionBody.querySelector('button').click();
   await tick();
   assert(count('/answers') === 2, 'Interaction answers missing');
   connection.emit(5, 'answered', {interactionId:'p'});
@@ -1551,6 +1586,182 @@
   byId('new').click();
   assert(byId('edit-banner').hidden && field.value === '' && byId('files').children.length === 0,
     'Switching sessions should clear edit mode without restoring the old draft');
+
+  const modeCreateCount = count('/sessions');
+  const modeMessageCount = count('/messages');
+  field.value = '模式测试';
+  field.dispatchEvent(new Event('input'));
+  enter(false);
+  await until(() => count('/sessions') === modeCreateCount + 1
+    && count('/messages') === modeMessageCount + 1, 'Mode test session setup failed');
+  await until(() => !field.readOnly && connection && !byId('new').disabled,
+    'Mode test controls should become idle');
+  connection.emit(200, 'user', {text:'运行中', skill:'', attachments:[], model:'offline'}, 'mode-run');
+  assert(byId('mode').hidden && byId('mode').previousElementSibling.hidden,
+    'Mode selector should hide while running with an empty composer');
+  field.value = '第一条';
+  field.dispatchEvent(new Event('input'));
+  assert(!byId('mode').hidden && !byId('mode').previousElementSibling.hidden,
+    'Typing while running should show the mode selector');
+  field.value = '';
+  field.dispatchEvent(new Event('input'));
+  assert(byId('mode').hidden && byId('mode').value === 'queue',
+    'Clearing the composer while running should hide and reset mode');
+  field.value = '插话内容';
+  field.dispatchEvent(new Event('input'));
+  const modeField = byId('mode').previousElementSibling;
+  const modeTrigger = modeField.querySelector('.sak-select-trigger');
+  const modeList = modeField.querySelector('.sak-select-list');
+  modeTrigger.click();
+  assert(!modeList.hidden && modeTrigger.getAttribute('aria-expanded') === 'true',
+    'Mode select should open while running');
+  connection.emit(201, 'delta', {text:'流式内容'}, 'mode-run');
+  connection.emit(202, 'tool', {id:'stream-tool', name:'stream', status:'running'}, 'mode-run');
+  const modeScroller = byId('sak-messages');
+  modeScroller.scrollTop = 0;
+  modeScroller.dispatchEvent(new Event('scroll'));
+  assert(!modeList.hidden && modeTrigger.getAttribute('aria-expanded') === 'true',
+    'Streaming message scroll should not close an open custom select');
+  window.dispatchEvent(new Event('resize'));
+  assert(!modeList.hidden, 'Resize should reposition rather than collapse an open custom select');
+  modeList.querySelector('.sak-select-option[data-value="steer"]').click();
+  assert(byId('mode').value === 'steer' && modeList.hidden
+    && modeTrigger.getAttribute('aria-expanded') === 'false',
+    'Selecting steer should update mode and close the list');
+  const beforeSteerMessage = count('/messages');
+  enter(false);
+  await until(() => count('/messages') === beforeSteerMessage + 1,
+    'Steer message submission failed');
+  const steerMessageBody = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+  assert(steerMessageBody.message === '插话内容' && steerMessageBody.mode === 'steer'
+    && count('/sessions') === modeCreateCount + 1,
+    'Steer selection should be sent in the message payload');
+  await until(() => field.value === '' && byId('mode').hidden && !field.readOnly,
+    'Submitting should clear the composer and hide mode while running with empty input');
+  connection.emit(203, 'final', {text:'完成'}, 'mode-run');
+  connection.emit(204, 'done', {text:'完成'}, 'mode-run');
+  await until(() => !byId('new').disabled && !byId('sak-send').classList.contains('stop'),
+    'Mode test run should finish');
+
+  const queuePanel = byId('queue-panel');
+  const queueToggle = byId('queue-toggle');
+  const queueList = byId('queue-list');
+  const queueItems = () => Array.from(queueList.querySelectorAll('.queue-item'));
+  const deleteRequests = () => requests.filter(([url, method]) =>
+    method === 'DELETE' && url.includes('/queued/'));
+  connection.emit(210, 'queued', {
+    text:'第二条', skill:'demo-guide', mode:'queue', model:'offline', reasoningLevel:'low',
+    attachments:editTargetAttachments
+  }, 'q-turn-1');
+  connection.emit(211, 'queued', {
+    text:'插话条目', skill:'', mode:'steer', model:'offline', reasoningLevel:'low', attachments:[]
+  }, 'q-turn-2');
+  assert(!queuePanel.hidden && queueToggle.getAttribute('aria-expanded') === 'true'
+    && !queueList.hidden && queueItems().length === 2,
+    'Queue panel should show pending items expanded by default');
+  assert(byId('queue-count').textContent === '(2)'
+    && queueItems()[0].dataset.turnId === 'q-turn-1'
+    && queueItems()[1].dataset.turnId === 'q-turn-2'
+    && queueItems()[0].querySelector('.queue-order')?.textContent === '1'
+    && queueItems()[1].querySelector('.queue-order')?.textContent === '2',
+    'Queue panel should preserve item order and count');
+  assert(/^(排队|Queue)$/.test(queueItems()[0].querySelector('.queue-mode')?.textContent || '')
+    && /^(插话|Steer)$/.test(queueItems()[1].querySelector('.queue-mode')?.textContent || '')
+    && queueItems()[0].querySelector('.user-skill')?.textContent === '/demo-guide'
+    && queueItems()[0].querySelector('.queue-text')?.textContent === '第二条'
+    && queueItems()[1].querySelector('.queue-text')?.textContent === '插话条目',
+    'Queue items should display mode, skill and text metadata');
+  assert(queueItems()[0].querySelector('img.queue-attachment-image')?.getAttribute('src')
+      ?.startsWith('data:image/png;base64,')
+    && queueItems()[0].textContent.includes('note.txt'),
+    'Queue items should display image and file attachment previews');
+  assert(getComputedStyle(queueList).overflowY === 'auto'
+    && getComputedStyle(queueList).maxHeight !== 'none',
+    'Queue body should be height-limited and internally scrollable');
+  const queueChevron = queueToggle.querySelector('.panel-chevron svg');
+  const queueToggleRect = queueToggle.getBoundingClientRect();
+  const queuePanelRect = queuePanel.getBoundingClientRect();
+  assert(queueToggle.classList.contains('panel-toggle')
+    && getComputedStyle(queueToggle).display === 'flex'
+    && queueToggleRect.width >= queuePanelRect.width - 4,
+    'Queue toggle should use shared panel-toggle styling and full width');
+  const expandedChevronTransform = getComputedStyle(queueChevron).transform;
+  queueToggle.click();
+  assert(queueToggle.getAttribute('aria-expanded') === 'false' && queueList.hidden
+    && !queuePanel.hidden, 'Queue panel should collapse to its header');
+  await tick(220);
+  const collapsedChevronTransform = getComputedStyle(queueChevron).transform;
+  assert(collapsedChevronTransform !== 'none'
+    && collapsedChevronTransform !== expandedChevronTransform,
+    'Queue chevron should rotate when collapsed');
+  queueToggle.click();
+  assert(queueToggle.getAttribute('aria-expanded') === 'true' && !queueList.hidden,
+    'Queue panel should expand again');
+
+  const deletesBeforeFirst = deleteRequests().length;
+  queueList.querySelector('.queue-item[data-turn-id="q-turn-1"] .queue-action[data-action="remove"]').click();
+  await until(() => deleteRequests().length === deletesBeforeFirst + 1
+    && deleteRequests().at(-1)[0].endsWith('/sessions/' + sessionState.id + '/queued/q-turn-1')
+    && queueItems().length === 1 && !byId('new').disabled,
+    'Removing a queued item should call DELETE and update the panel');
+  assert(queueItems()[0].dataset.turnId === 'q-turn-2'
+    && queueItems()[0].querySelector('.queue-order')?.textContent === '1',
+    'Queue order should renumber after removal');
+
+  connection.emit(1100, 'queued', {
+    text:'请润色', skill:'demo-guide', mode:'queue', model:'offline', reasoningLevel:'low',
+    attachments:editTargetAttachments
+  }, 'q-turn-3');
+  assert(queueItems().length === 2, 'Newly queued items should append to the panel');
+  const deletesBeforeEditQueued = deleteRequests().length;
+  queueList.querySelector('.queue-item[data-turn-id="q-turn-3"] .queue-action[data-action="edit"]').click();
+  await until(() => deleteRequests().length === deletesBeforeEditQueued + 1
+    && field.value === '/demo-guide 请润色' && queueItems().length === 1 && !byId('new').disabled,
+    'Re-editing a queued item should remove it and restore the composer');
+  assert(byId('files').children.length === 2
+    && byId('files').children[0].textContent === 'pixel.png'
+    && byId('files').children[0].querySelector('img.file-thumb')
+    && byId('files').children[1].textContent === 'note.txt'
+    && byId('edit-banner').hidden,
+    'Queue re-edit should restore attachments as normal draft composition');
+  const deletesBeforeLastRemove = deleteRequests().length;
+  queueList.querySelector('.queue-item[data-turn-id="q-turn-2"] .queue-action[data-action="remove"]').click();
+  await until(() => deleteRequests().length === deletesBeforeLastRemove + 1
+    && queuePanel.hidden && queueItems().length === 0 && !byId('new').disabled,
+    'Removing the last queued item should hide the queue panel');
+  assert(field.value === '/demo-guide 请润色', 'Removing a queued item should not alter the composer draft');
+  field.value = '';
+  field.dispatchEvent(new Event('input'));
+
+  connection.emit(1101, 'queued', {text:'将被插话', skill:'', mode:'steer', attachments:[]}, 'q-turn-4');
+  connection.emit(1102, 'queued', {text:'将取消', skill:'', mode:'queue', attachments:[]}, 'q-turn-5');
+  assert(queueItems().length === 2, 'Queue replay should add pending items');
+  connection.emit(1103, 'steered', {text:'将被插话', parentId:'mode-run'}, 'q-turn-4');
+  assert(queueItems().length === 1 && queueItems()[0].dataset.turnId === 'q-turn-5',
+    'Steered queued items should leave the queue panel');
+  connection.emit(1104, 'cancelled', {text:''}, 'q-turn-5');
+  assert(queuePanel.hidden && queueItems().length === 0,
+    'Cancelled queued items should clear the queue panel');
+  connection.emit(1105, 'queued', {text:'开始运行', skill:'', mode:'queue', attachments:[]}, 'q-turn-6');
+  connection.emit(1106, 'user', {text:'开始运行', skill:'', attachments:[], model:'offline'}, 'q-turn-6');
+  assert(queuePanel.hidden, 'User events should remove the queued item when it starts running');
+  connection.emit(1107, 'done', {text:'完成'}, 'q-turn-6');
+  await until(() => !byId('new').disabled && !byId('sak-send').classList.contains('stop'),
+    'Queued user turn should finish cleanly');
+
+  connection.emit(1108, 'queued', {text:'冲突项', skill:'', mode:'queue', attachments:[]}, 'reject-queued');
+  assert(!queuePanel.hidden && queueItems().length === 1, 'Conflict queue item should render');
+  queueList.querySelector('.queue-item[data-turn-id="reject-queued"] .queue-action[data-action="remove"]').click();
+  await until(() => queuePanel.hidden && byId('status').classList.contains('error')
+    && !byId('new').disabled,
+    '409 queue removal should be handled gracefully');
+  assert(!field.readOnly, 'Failed queue removal should release busy state');
+
+  connection.emit(1109, 'queued', {text:'切会话', skill:'', mode:'queue', attachments:[]}, 'q-turn-7');
+  assert(!queuePanel.hidden && queueItems().length === 1, 'Queue item should render before session switch');
+  byId('new').click();
+  assert(queuePanel.hidden && queueItems().length === 0,
+    'Switching sessions should reset the queue panel');
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

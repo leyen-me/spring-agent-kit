@@ -55,7 +55,14 @@
         <div id="composer">
             <button id="bottom" data-icon="down" data-label="bottom" hidden></button>
             <div id="status" role="status"></div>
-            <div id="queued"></div>
+            <section id="queue-panel" hidden>
+                <button type="button" class="panel-toggle" id="queue-toggle" aria-expanded="true" aria-controls="queue-list">
+                    <span class="panel-title" data-t="queueTitle"></span>
+                    <span id="queue-count"></span>
+                    <span class="panel-chevron" data-icon="chevron" aria-hidden="true"></span>
+                </button>
+                <div id="queue-list" class="panel-body"></div>
+            </section>
             <section id="interaction" hidden></section>
             <form id="sak-form">
                 <div id="edit-banner" hidden>
