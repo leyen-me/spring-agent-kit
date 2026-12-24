@@ -1,6 +1,10 @@
 package io.github.springagentkit.ui;
 
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.net.CookieManager;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -107,6 +111,22 @@ class SessionControllerTest {
 		var result = client.send(builder.build(), HttpResponse.BodyHandlers.ofString());
 		assertThat(result.statusCode()).as(result.body()).isEqualTo(status);
 		return result.body();
+	}
+
+	// Declares an oversized body but sends only its first byte, which Spring MVC peeks before the size check.
+	// The server may close as soon as it rejects, which would race with a client still uploading the body.
+	private String statusLineForDeclaredLength(String path, int contentLength) throws IOException {
+		try (var socket = new Socket("localhost", this.port)) {
+			socket.setSoTimeout(5000);
+			String start = "POST /agent/api/sessions" + path + " HTTP/1.1\r\n"
+					+ "Host: localhost:" + this.port + "\r\n"
+					+ "Content-Type: application/json\r\n"
+					+ "Content-Length: " + contentLength + "\r\n"
+					+ "Connection: close\r\n\r\n{";
+			socket.getOutputStream().write(start.getBytes(StandardCharsets.US_ASCII));
+			return new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.US_ASCII))
+					.readLine();
+		}
 	}
 
 	private String create() throws Exception {
@@ -217,7 +237,7 @@ class SessionControllerTest {
 		send(path + "/messages", """
 				{"message":"hello","attachments":[{"name":"a.pdf","mimeType":"application/pdf","data":"JVBERi0="}]}
 				""", 400);
-		send(path + "/messages", " ".repeat(8 * 1024 * 1024) + "{}", 413);
+		assertThat(statusLineForDeclaredLength(path + "/messages", 8 * 1024 * 1024 + 1)).startsWith("HTTP/1.1 413");
 	}
 
 	@Test
