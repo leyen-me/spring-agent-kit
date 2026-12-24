@@ -498,6 +498,8 @@
     questionLabel:['问题','Question'], customAnswer:['自定义回答','Custom answer'],
     previousQuestion:['上一题','Previous question'], nextQuestion:['下一题','Next question'],
     submitAnswers:['提交回答','Submit answers'], questionPage:['问题页码','Question page'],
+    multipleHint:['可多选','Select all that apply'],
+    otherAnswer:['或输入自定义回答…','Or type your own answer…'],
     usage:['输入 / 输出 / 缓存读取 / 缓存写入','Input / output / cache read / cache write'],
     context:['上下文','Context'], thinking:['思考','Thinking'],
     compaction:['已压缩上下文','Context compressed'], plan:['计划','Plan'],
@@ -528,6 +530,10 @@
     brainstorm:'M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9M19 2v6m-3-3h6',
     write:'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4', organize:'M3 6l2 2 3-4m3 3h10M3 15l2 2 3-4m3 3h10',
     edit:'M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4',
+    trash:'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5',
+    queue:'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+    help:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8M12 17h.01',
+    shield:'M12 3l7 3v5c0 4.6-3 8-7 10-4-2-7-5.4-7-10V6z',
     pin:'M9 4h6l-1 6 3 4H7l3-4zM12 14v6',
     unpin:'M9 4h6l-1 6 3 4H7l3-4zM12 14v6M4 4l16 16',
     archive:'M4 5h16v4H4zM6 9v10h12V9M10 13h4',
@@ -1995,10 +2001,13 @@
     header.type = 'button';
     header.setAttribute('aria-expanded', 'true');
     header.setAttribute('aria-controls', 'interaction-body');
+    const badge = create('span', null, 'panel-icon');
+    badge.setAttribute('aria-hidden', 'true');
+    badge.append(icon(type === 'permission' ? 'shield' : 'help'));
     const title = create('span', t(type), 'panel-title');
     const chevron = create('span', null, 'panel-chevron');
     chevron.append(icon('chevron'));
-    header.append(title, chevron);
+    header.append(badge, title, chevron);
     header.onclick = () => {
       interactionCollapsed = !interactionCollapsed;
       syncInteractionToggle();
@@ -2011,10 +2020,16 @@
       const description = typeof data?.description === 'string' ? data.description.trim() : '';
       const name = typeof data?.name === 'string' ? data.name : '';
       if (description) body.append(create('p', description, 'permission-description'));
+      const deny = button(t('deny'), () => answer('deny'));
+      deny.className = 'permission-deny';
+      const allow = button(t('allow'), () => {
+        if (!el('confirm').checked || window.confirm(t('approve'))) return answer('allow');
+      });
+      allow.className = 'permission-allow';
+      const actions = create('div', null, 'permission-actions');
+      actions.append(deny, allow);
       body.append(create('div', name, description ? 'permission-tool' : ''), create('pre', formatJson(data.arguments)),
-        button(t('allow'), () => {
-          if (!el('confirm').checked || window.confirm(t('approve'))) return answer('allow');
-        }), button(t('deny'), () => answer('deny')));
+        actions);
     } else {
       const rawQuestions = Array.isArray(data?.questions) && data.questions.length
         ? data.questions
@@ -2045,34 +2060,45 @@
       let submitting = false;
       const flow = create('div', null, 'question-flow');
       const nav = create('div', null, 'question-nav');
-      const prev = create('button', '‹', 'question-nav-btn');
-      prev.type = 'button';
-      prev.setAttribute('aria-label', t('previousQuestion'));
-      prev.title = t('previousQuestion');
-      const next = create('button', '›', 'question-nav-btn');
-      next.type = 'button';
-      next.setAttribute('aria-label', t('nextQuestion'));
-      next.title = t('nextQuestion');
+      const pageButton = (key, direction) => {
+        const node = create('button', null, 'question-nav-btn');
+        node.type = 'button';
+        node.dataset.direction = direction;
+        label(node, key);
+        node.append(icon('chevron'));
+        return node;
+      };
+      const prev = pageButton('previousQuestion', 'previous');
+      const next = pageButton('nextQuestion', 'next');
       const pageInfo = create('span', '', 'question-page');
       nav.append(prev, pageInfo, next);
-      if (questions.length <= 1) nav.hidden = true;
+      const progress = create('div', null, 'question-progress');
+      progress.setAttribute('aria-hidden', 'true');
+      progress.append(...questions.map(() => create('span')));
+      nav.hidden = progress.hidden = questions.length <= 1;
       const card = create('div', null, 'question-card');
+      const meta = create('div', null, 'question-meta');
       const headerEl = create('div', null, 'question-header');
+      const hint = create('span', t('multipleHint'), 'question-hint');
+      meta.append(headerEl, hint);
       const textEl = create('div', null, 'question-text');
+      textEl.id = 'question-text';
       const optionsEl = create('div', null, 'question-options');
+      optionsEl.setAttribute('role', 'group');
+      optionsEl.setAttribute('aria-labelledby', textEl.id);
       const customLabel = create('label', null, 'question-custom');
       const customInput = create('input');
       customInput.type = 'text';
       customInput.maxLength = 16384;
       customInput.autocomplete = 'off';
       label(customInput, 'customAnswer');
-      customLabel.append(create('span', t('customAnswer')), customInput);
-      card.append(headerEl, textEl, optionsEl, customLabel);
+      customLabel.append(create('span', t('customAnswer'), 'sr-only'), customInput);
+      card.append(meta, textEl, optionsEl, customLabel);
       const actions = create('div', null, 'question-actions');
       const submit = create('button', t('submitAnswers'), 'question-submit');
       submit.type = 'button';
-      actions.append(submit);
-      flow.append(nav, card, actions);
+      actions.append(nav, submit);
+      flow.append(progress, card, actions);
       body.append(flow);
       const answerOf = index => {
         const state = states[index];
@@ -2097,12 +2123,19 @@
         pageInfo.setAttribute('aria-label',
           t('questionPage') + ' ' + (page + 1) + ' / ' + questions.length);
         submit.disabled = submitting || !allAnswered();
+        Array.from(progress.children).forEach((segment, index) => {
+          segment.classList.toggle('answered', !!answerOf(index));
+          segment.classList.toggle('current', index === page);
+        });
       };
       const renderPage = () => {
         const question = questions[page];
         const state = states[page];
         headerEl.textContent = question.header;
         textEl.textContent = question.question;
+        hint.hidden = !question.multiple || !question.options.length;
+        optionsEl.dataset.multiple = String(question.multiple);
+        customInput.placeholder = t(question.options.length ? 'otherAnswer' : 'answer');
         optionsEl.replaceChildren();
         optionButtons = [];
         if (!question.options.length) {
@@ -2159,11 +2192,13 @@
         if (submitting || page === 0) return;
         page--;
         renderPage();
+        body.scrollTop = 0;
       };
       next.onclick = () => {
         if (submitting || page === questions.length - 1) return;
         page++;
         renderPage();
+        body.scrollTop = 0;
       };
       submit.onclick = () => {
         if (busy || submitting || !allAnswered()) return;
@@ -2508,11 +2543,24 @@
     toggle.setAttribute('aria-label', label);
     list.hidden = queueCollapsed;
   }
+  function queueActionNode(action, iconName, key, handler) {
+    const node = create('button', null, 'queue-action');
+    node.type = 'button';
+    node.dataset.action = action;
+    label(node, key);
+    node.append(icon(iconName));
+    node.onclick = event => {
+      event.preventDefault();
+      event.stopPropagation();
+      handler();
+    };
+    return node;
+  }
   function queueItemNode(item, index) {
     const row = create('div', null, 'queue-item');
     row.dataset.turnId = item.turnId;
+    const main = create('div', null, 'queue-item-main');
     const head = create('div', null, 'queue-item-head');
-    head.append(create('span', String(index + 1), 'queue-order'));
     const mode = create('span', t(item.mode), 'queue-mode');
     mode.dataset.mode = item.mode;
     head.append(mode);
@@ -2521,30 +2569,8 @@
       tag.title = '/' + item.skill;
       head.append(tag);
     }
-    const actions = create('div', null, 'queue-item-actions');
-    const edit = create('button');
-    edit.type = 'button';
-    edit.className = 'queue-action';
-    edit.dataset.action = 'edit';
-    edit.append(icon('edit'), create('span', t('editQueued')));
-    edit.onclick = event => {
-      event.preventDefault();
-      event.stopPropagation();
-      editQueuedItem(item);
-    };
-    const remove = create('button');
-    remove.type = 'button';
-    remove.className = 'queue-action';
-    remove.dataset.action = 'remove';
-    remove.append(icon('ban'), create('span', t('removeQueued')));
-    remove.onclick = event => {
-      event.preventDefault();
-      event.stopPropagation();
-      removeQueuedItem(item);
-    };
-    actions.append(edit, remove);
-    head.append(actions);
-    row.append(head);
+    main.append(head);
+    if (item.text) main.append(create('div', item.text, 'queue-text'));
     const valid = item.attachments || [];
     if (valid.length) {
       const box = create('div', null, 'queue-attachments');
@@ -2553,7 +2579,7 @@
           && IMAGE_MIMES.has(attachment.mimeType.toLowerCase());
         if (imageMime && /^[A-Za-z0-9+/=]+$/.test(attachment.data || '')) {
           const image = create('img', null, 'queue-attachment-image');
-          image.alt = attachment.name;
+          image.alt = image.title = attachment.name;
           image.loading = 'lazy';
           image.setAttribute('src', 'data:' + attachment.mimeType.toLowerCase() + ';base64,' + attachment.data);
           box.append(image);
@@ -2564,9 +2590,13 @@
           box.append(chip);
         }
       }
-      row.append(box);
+      main.append(box);
     }
-    if (item.text) row.append(create('div', item.text, 'queue-text'));
+    const actions = create('div', null, 'queue-item-actions');
+    actions.append(
+      queueActionNode('edit', 'edit', 'editQueued', () => editQueuedItem(item)),
+      queueActionNode('remove', 'trash', 'removeQueued', () => removeQueuedItem(item)));
+    row.append(create('span', String(index + 1), 'queue-order'), main, actions);
     return row;
   }
   function renderQueued() {
@@ -2583,7 +2613,7 @@
     }
     panel.hidden = false;
     const count = el('queue-count');
-    if (count) count.textContent = '(' + items.length + ')';
+    if (count) count.textContent = String(items.length);
     list.replaceChildren(...items.map((item, index) => queueItemNode(item, index)));
     for (const node of list.querySelectorAll('.queue-action')) node.disabled = busy;
     syncQueueToggle();

@@ -1675,7 +1675,7 @@
   assert(!queuePanel.hidden && queueToggle.getAttribute('aria-expanded') === 'true'
     && !queueList.hidden && queueItems().length === 2,
     'Queue panel should show pending items expanded by default');
-  assert(byId('queue-count').textContent === '(2)'
+  assert(byId('queue-count').textContent === '2'
     && queueItems()[0].dataset.turnId === 'q-turn-1'
     && queueItems()[1].dataset.turnId === 'q-turn-2'
     && queueItems()[0].querySelector('.queue-order')?.textContent === '1'
