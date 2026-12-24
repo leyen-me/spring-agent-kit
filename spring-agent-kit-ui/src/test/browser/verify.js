@@ -20,6 +20,7 @@
     throw new Error(message);
   };
   const count = path => requests.filter(([url]) => url.endsWith(path)).length;
+  const iconPath = node => node.querySelector('svg path')?.getAttribute('d') || '';
   const app = byId('sak-app');
   const mobile = matchMedia('(max-width:760px)').matches;
   const field = byId('sak-input');
@@ -715,6 +716,13 @@
     && actionsPanel.getAttribute('aria-labelledby') === 'chat-heading', 'Manage should open the custom actions dialog');
   assert(actionsPanel.contains(document.activeElement) && sidebarEl.inert && mainEl.inert,
     'Actions dialog should take focus and make background inert');
+  const actionIds = ['rename','pin','archive','export'];
+  const actionIcons = Object.fromEntries(actionIds.map(id => [id, iconPath(byId(id))]));
+  assert(actionIds.every(id => byId(id).querySelector('svg[aria-hidden="true"]') && actionIcons[id])
+    && new Set(Object.values(actionIcons)).size === 4,
+    'Actions modal buttons should have distinct hidden SVG icons');
+  const actionIconSize = parseFloat(getComputedStyle(byId('rename').querySelector('svg')).width);
+  assert(actionIconSize >= 13 && actionIconSize <= 16, 'Actions modal icons should use compact menu size');
   actionsRoot.click();
   assert(actionsRoot.hidden && document.activeElement === manageButton,
     'Clicking actions backdrop should close and restore focus');
@@ -756,6 +764,9 @@
     && body && JSON.parse(body).pinned === true), 'Pin should send pinned=true');
   await until(() => !manageButton.disabled, 'Controls should re-enable after pin');
   manageButton.click();
+  assert(/取消置顶|Unpin/.test(byId('pin').textContent)
+    && iconPath(byId('pin')) !== actionIcons.pin,
+    'Pin action should swap its label and icon to unpin');
   byId('archive').click();
   await until(() => sessionState.archived === true && actionsRoot.hidden,
     'Archive should PATCH the session and close actions');
@@ -764,6 +775,8 @@
   await until(() => !manageButton.disabled, 'Controls should re-enable after archive');
   manageButton.click();
   assert(/取消归档|Unarchive/.test(byId('archive').textContent), 'Archive action should toggle to restore label');
+  assert(iconPath(byId('archive')) !== actionIcons.archive,
+    'Archive action should swap its icon when showing restore');
   byId('archive').click();
   await until(() => sessionState.archived === false && actionsRoot.hidden,
     'Restore should PATCH the session and close actions');
@@ -772,6 +785,11 @@
   await until(() => !manageButton.disabled, 'Controls should re-enable after restore');
   const exportsBefore = requests.filter(([url]) => url.endsWith('/export')).length;
   manageButton.click();
+  assert(iconPath(byId('archive')) === actionIcons.archive
+    && iconPath(byId('export')) === actionIcons.export
+    && iconPath(byId('rename')) === actionIcons.rename
+    && iconPath(byId('pin')) !== actionIcons.pin,
+    'Actions modal icons should restore with session state');
   byId('export').click();
   await until(() => actionsRoot.hidden
     && requests.filter(([url]) => url.endsWith('/export')).length === exportsBefore + 1,
@@ -834,6 +852,13 @@
   assert(initialItems.length === 4
     && initialItems.map(item => item.dataset.action).join(',') === 'rename,pin,archive,export',
     'Session context menu items are incorrect');
+  const contextIcons = Object.fromEntries(initialItems.map(item =>
+    [item.dataset.action, iconPath(item)]));
+  assert(initialItems.every(item => item.querySelector('svg[aria-hidden="true"]') && iconPath(item))
+    && new Set(Object.values(contextIcons)).size === 4,
+    'Session context menu items should have distinct hidden SVG icons');
+  assert(parseFloat(getComputedStyle(initialItems[0].querySelector('svg')).width) <= 16,
+    'Session context menu icons should use compact menu size');
   assert(menuLabels.pin.test(menuItem('pin').textContent)
     && menuLabels.archive.test(menuItem('archive').textContent)
     && menuLabels.rename.test(menuItem('rename').textContent)
@@ -967,7 +992,9 @@
 
   inactiveRow = contextRow(inactiveState.id);
   openRowMenu(inactiveRow);
-  assert(menuLabels.pin.test(menuItem('pin').textContent), 'Unpinned target should show pin label');
+  assert(menuLabels.pin.test(menuItem('pin').textContent)
+    && iconPath(menuItem('pin')) === contextIcons.pin,
+    'Unpinned target should show pin label and icon');
   menuItem('pin').click();
   assert(contextMenu.hidden, 'Pin action should close the context menu');
   await until(() => patchBodyFor(inactiveState.id).pinned === true
@@ -982,7 +1009,9 @@
   await until(() => !manageButton.disabled, 'Controls should re-enable after inactive pin');
 
   openRowMenu(contextRow(inactiveState.id));
-  assert(menuLabels.unpin.test(menuItem('pin').textContent), 'Pinned target should show unpin label');
+  assert(menuLabels.unpin.test(menuItem('pin').textContent)
+    && iconPath(menuItem('pin')) !== contextIcons.pin,
+    'Pinned target should show unpin label and icon');
   menuItem('pin').click();
   await until(() => patchBodyFor(inactiveState.id).pinned === false
     && !contextRow(inactiveState.id)?.textContent.includes('☆'),
@@ -990,7 +1019,10 @@
   await until(() => !manageButton.disabled, 'Controls should re-enable after inactive unpin');
 
   openRowMenu(contextRow(inactiveState.id));
-  assert(menuLabels.archive.test(menuItem('archive').textContent), 'Active target should show archive label');
+  assert(iconPath(menuItem('pin')) === contextIcons.pin
+    && menuLabels.archive.test(menuItem('archive').textContent)
+    && iconPath(menuItem('archive')) === contextIcons.archive,
+    'Active target should show archive label and restored unpinned icon');
   menuItem('archive').click();
   await until(() => patchBodyFor(inactiveState.id).archived === true
     && !contextRow(inactiveState.id),
@@ -1005,7 +1037,9 @@
   await until(() => contextRow(inactiveState.id) && !contextRow(sessionState.id),
     'Archived filter should show only the archived target');
   openRowMenu(contextRow(inactiveState.id));
-  assert(menuLabels.restore.test(menuItem('archive').textContent), 'Archived target should show restore label');
+  assert(menuLabels.restore.test(menuItem('archive').textContent)
+    && iconPath(menuItem('archive')) !== contextIcons.archive,
+    'Archived target should show restore label and icon');
   menuItem('archive').click();
   await until(() => patchBodyFor(inactiveState.id).archived === false
     && !contextRow(inactiveState.id),
@@ -1022,6 +1056,10 @@
     method === 'GET' && url.endsWith('/sessions/' + inactiveState.id + '/export')).length;
   const inactiveExportsBefore = inactiveExports();
   openRowMenu(contextRow(inactiveState.id));
+  assert(iconPath(menuItem('pin')) === contextIcons.pin
+    && iconPath(menuItem('archive')) === contextIcons.archive
+    && iconPath(menuItem('export')) === contextIcons.export,
+    'Context menu icons should restore with session state');
   menuItem('export').click();
   assert(contextMenu.hidden, 'Export action should close the context menu');
   await until(() => inactiveExports() === inactiveExportsBefore + 1,
@@ -1285,6 +1323,7 @@
   assert(['auto','scroll'].includes(getComputedStyle(sessionsList).overflowY), 'Session list should be the scroll container');
   assert(filterField.parentElement === sidebarSection && more.parentElement === sidebarSection
     && !sessionsList.contains(more), 'Filter and load-more should sit outside the scrolling list');
+  await until(() => !sessionsList.hasAttribute('aria-busy'), 'Session list should settle before the overflow check');
   const extraRows = [];
   for (let i = 0; i < 50; i++) {
     const row = document.createElement('button');

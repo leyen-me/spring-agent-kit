@@ -518,8 +518,25 @@
     clock:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
     spinner:'M12 3a9 9 0 0 1 9 9',
     brainstorm:'M10 3q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9M19 2v6m-3-3h6',
-    write:'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4', organize:'M3 6l2 2 3-4m3 3h10M3 15l2 2 3-4m3 3h10'
+    write:'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4', organize:'M3 6l2 2 3-4m3 3h10M3 15l2 2 3-4m3 3h10',
+    edit:'M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4',
+    pin:'M9 4h6l-1 6 3 4H7l3-4zM12 14v6',
+    unpin:'M9 4h6l-1 6 3 4H7l3-4zM12 14v6M4 4l16 16',
+    archive:'M4 5h16v4H4zM6 9v10h12V9M10 13h4',
+    restore:'M4 5h16v4H4zM6 9v10h12V9M12 16v-5M9.5 13.5L12 11l2.5 2.5',
+    download:'M12 3v12M7 10l5 5 5-5M5 20h14'
   };
+  function setActionLabel(node, iconName, key) {
+    node.replaceChildren(icon(iconName), create('span', t(key)));
+  }
+  function syncActionLabels() {
+    const pinned = !!session?.pinned;
+    const archived = !!session?.archived;
+    setActionLabel(el('rename'), 'edit', 'rename');
+    setActionLabel(el('pin'), pinned ? 'unpin' : 'pin', pinned ? 'unpin' : 'pin');
+    setActionLabel(el('archive'), archived ? 'restore' : 'archive', archived ? 'restore' : 'archive');
+    setActionLabel(el('export'), 'download', 'exportChat');
+  }
   function icon(name, className) {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     const path = document.createElementNS(svg.namespaceURI, 'path');
@@ -1011,11 +1028,12 @@
     closeSessionMenu();
     closeSelects(null);
     menu.replaceChildren();
-    const addItem = (action, key, run) => {
-      const node = create('button', t(key));
+    const addItem = (action, iconName, key, run) => {
+      const node = create('button', null);
       node.type = 'button';
       node.setAttribute('role','menuitem');
       node.dataset.action = action;
+      node.append(icon(iconName), create('span', t(key)));
       node.onclick = event => {
         event.preventDefault();
         event.stopPropagation();
@@ -1025,12 +1043,13 @@
       };
       menu.append(node);
     };
-    addItem('rename', 'rename', () => openRenameDialog(row, target));
-    addItem('pin', target.pinned ? 'unpin' : 'pin',
+    addItem('rename', 'edit', 'rename', () => openRenameDialog(row, target));
+    addItem('pin', target.pinned ? 'unpin' : 'pin', target.pinned ? 'unpin' : 'pin',
       () => perform(() => change({pinned: !target.pinned}, target), {returnFocus: row}));
-    addItem('archive', target.archived ? 'restore' : 'archive',
+    addItem('archive', target.archived ? 'restore' : 'archive', target.archived ? 'restore' : 'archive',
       () => perform(() => change({archived: !target.archived}, target), {returnFocus: row}));
-    addItem('export', 'exportChat', () => perform(() => exportSession(target), {returnFocus: row}));
+    addItem('export', 'download', 'exportChat',
+      () => perform(() => exportSession(target), {returnFocus: row}));
     sessionMenu = {item: target, row};
     menu.hidden = false;
     menu.style.left = '0px';
@@ -2118,10 +2137,10 @@
     renameTarget = null;
     closeDialog(el('rename-dialog'));
   };
+  syncActionLabels();
   el('manage').onclick = () => {
     if (!session) return;
-    el('pin').textContent = t(session.pinned ? 'unpin' : 'pin');
-    el('archive').textContent = t(session.archived ? 'restore' : 'archive');
+    syncActionLabels();
     openDialog(el('actions'), {returnFocus: el('manage')});
   };
   el('rename').onclick = () => {

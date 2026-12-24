@@ -295,8 +295,10 @@ main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600;
 .sak-select-option.active { background:var(--hover) }
 .sak-select-option[aria-selected=true] { color:var(--accent-ink); font-weight:600 }
 #session-menu { position:fixed; z-index:9500; min-width:180px; max-width:min(280px,calc(100vw - 16px)); max-height:calc(100dvh - 16px); overflow:auto; padding:6px; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow-lg) }
-#session-menu [role=menuitem] { display:flex; width:100%; justify-content:flex-start; padding:8px 10px; border-radius:8px; text-align:left; font-size:13px; white-space:nowrap }
+#session-menu [role=menuitem] { display:flex; width:100%; align-items:center; justify-content:flex-start; gap:8px; padding:8px 10px; border-radius:8px; text-align:left; font-size:13px; white-space:nowrap }
+#session-menu [role=menuitem] svg { width:15px; height:15px; color:var(--muted); flex:none }
 #session-menu [role=menuitem]:hover:not(:disabled),#session-menu [role=menuitem]:focus-visible { background:var(--hover) }
+#session-menu [role=menuitem]:hover:not(:disabled) svg,#session-menu [role=menuitem]:focus-visible svg { color:var(--accent-ink) }
 #session-menu [role=menuitem]:focus-visible { outline-offset:-2px }
 html:has(.sak-dialog-backdrop:not([hidden])),body:has(.sak-dialog-backdrop:not([hidden])) { overflow:hidden }
 .sak-dialog-backdrop { position:fixed; inset:0; z-index:9000; display:flex; align-items:center; justify-content:center; padding:12px; background:var(--backdrop); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px) }
@@ -308,7 +310,9 @@ html:has(.sak-dialog-backdrop:not([hidden])),body:has(.sak-dialog-backdrop:not([
 .sak-dialog label { justify-content:space-between; gap:12px; min-height:46px; border-top:1px solid var(--line) }
 .sak-dialog label>.sak-select { flex:1; max-width:62%; justify-content:flex-end }
 .sak-dialog label>.sak-select .sak-select-trigger { min-width:130px; justify-content:space-between; border-color:var(--line); color:var(--ink) }
-.sak-dialog>button { width:100%; margin-top:2px; padding:9px 10px; text-align:left }
+.sak-dialog>button { width:100%; align-items:center; gap:8px; margin-top:2px; padding:9px 10px; text-align:left }
+.sak-dialog>button svg { width:15px; height:15px; color:var(--muted); flex:none }
+.sak-dialog>button:hover:not(:disabled) svg,.sak-dialog>button:focus-visible svg { color:var(--accent-ink) }
 .sak-dialog label.sak-dialog-field { flex-direction:column; align-items:stretch; gap:6px; min-height:0; padding-top:10px; margin-top:2px }
 .sak-dialog-field>span { color:var(--muted); font-size:12.5px; font-weight:600 }
 #rename-input { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font-size:14px; outline:none; transition:border-color .15s ease,box-shadow .15s ease }
