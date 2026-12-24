@@ -1613,14 +1613,19 @@
     const labelText = labels[key] ? t(key) : status;
     const iconName = {running:'spinner', succeeded:'check', failed:'close', denied:'ban', cancelled:'stop', timeout:'clock'}[status] || 'clock';
     const name = typeof data?.name === 'string' ? data.name : '';
+    const description = typeof data?.description === 'string' ? data.description.trim() : '';
     const state = row._tool;
     const statusIcon = icon(iconName, 'tool-status status-' + status + (status === 'running' ? ' spin' : ''));
-    state.summary.replaceChildren(statusIcon, create('span', name, 'tool-name'), icon('chevron', 'tool-chevron'));
-    state.summary.title = name + ' · ' + labelText;
-    state.summary.setAttribute('aria-label', name + ' · ' + labelText);
+    state.summary.replaceChildren(statusIcon,
+      create('span', description || name, description ? 'tool-name tool-description' : 'tool-name'),
+      icon('chevron', 'tool-chevron'));
+    const accessible = description ? description + ' · ' + name + ' · ' + labelText : name + ' · ' + labelText;
+    state.summary.title = accessible;
+    state.summary.setAttribute('aria-label', accessible);
     row.dataset.status = status;
     const detail = state.body;
     detail.replaceChildren();
+    if (description && name) detail.append(create('div', name, 'tool-detail-name'));
     const argsSection = create('section', null, 'tool-section');
     argsSection.append(create('div', t('arguments'), 'tool-label'));
     const argsText = formatJson(data?.arguments);
@@ -1645,7 +1650,10 @@
     panel.replaceChildren(create('strong', t(type)));
     const answer = value => request(sessionPath() + '/answers', {interactionId:data.interactionId,answer:value});
     if (type === 'permission') {
-      panel.append(create('div', data.name), create('pre', JSON.stringify(data.arguments, null, 2)),
+      const description = typeof data?.description === 'string' ? data.description.trim() : '';
+      const name = typeof data?.name === 'string' ? data.name : '';
+      if (description) panel.append(create('p', description, 'permission-description'));
+      panel.append(create('div', name, description ? 'permission-tool' : ''), create('pre', formatJson(data.arguments)),
         button(t('allow'), () => {
           if (!el('confirm').checked || window.confirm(t('approve'))) return answer('allow');
         }), button(t('deny'), () => answer('deny')));
@@ -1753,13 +1761,15 @@
       case 'plan': case 'steered':
         steps.append(create('p', data.text));
         break;
-      case 'permission': case 'question':
+      case 'permission': case 'question': {
+        const description = typeof data?.description === 'string' ? data.description.trim() : '';
         status = 'waiting_user';
         turn.article.dataset.state = 'waiting';
         summary.textContent = t(status);
-        steps.append(create('div', data.question || data.name));
+        steps.append(create('div', (type === 'permission' && description) || data.question || data.name));
         interaction(type, data);
         break;
+      }
       case 'answered':
         el('interaction').hidden = true;
         status = 'running';

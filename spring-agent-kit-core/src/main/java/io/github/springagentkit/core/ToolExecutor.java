@@ -18,18 +18,10 @@ import org.springframework.ai.chat.model.ToolContext;
 import org.springframework.ai.tool.ToolCallback;
 
 import tools.jackson.core.JacksonException;
-import tools.jackson.core.StreamReadFeature;
-import tools.jackson.databind.DeserializationFeature;
-import tools.jackson.databind.json.JsonMapper;
 
 import static io.github.springagentkit.core.ToolPolicy.Decision;
 
 final class ToolExecutor {
-
-	private static final JsonMapper JSON = JsonMapper.builder()
-			.enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
-			.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
-			.build();
 
 	private final Map<String, ToolCallback> callbacks = new LinkedHashMap<>();
 	private final Set<String> builtins = new HashSet<>();
@@ -50,11 +42,11 @@ final class ToolExecutor {
 		this.workers = workers;
 		this.tasks = tasks;
 		for (ToolCallback action : actions) {
-			this.callbacks.put(action.getToolDefinition().name(), action);
+			this.callbacks.put(action.getToolDefinition().name(), ToolDescriptionCallback.wrap(action));
 		}
 		this.builtins.addAll(this.callbacks.keySet());
 		for (String name : agent.tools()) {
-			if (this.callbacks.putIfAbsent(name, tools.get(name)) != null) {
+			if (this.callbacks.putIfAbsent(name, ToolDescriptionCallback.wrap(tools.get(name))) != null) {
 				throw new IllegalArgumentException("Duplicate tool: " + name);
 			}
 		}
@@ -67,27 +59,33 @@ final class ToolExecutor {
 
 	ToolResponse execute(ToolCall call, LongSupplier timeLeft) {
 		String name = call.name();
+		String rawArguments = call.arguments();
 		ToolCallback tool = this.callbacks.get(name);
+		boolean valid = validArguments(rawArguments);
 		if (tool == null || this.denied.contains(name)) {
-			return result(call, "denied", "Not available. Do not retry.");
+			CallInput input = valid ? prepared(tool, rawArguments) : new CallInput(rawArguments, null);
+			return result(call, "denied", "Not available. Do not retry.", input.arguments(), input.description());
 		}
-		if (!validArguments(call.arguments())) {
-			return result(call, "failed", "Expected a JSON object of at most 65536 characters.");
+		if (!valid) {
+			return result(call, "failed", "Expected a JSON object of at most 65536 characters.", rawArguments, null);
 		}
-		if (!permitted(call, tool)) {
+		CallInput input = prepared(tool, rawArguments);
+		if (!permitted(call, tool, input.arguments(), input.description())) {
 			this.denied.add(name);
-			return result(call, "denied", "Denied. Do not retry.");
+			return result(call, "denied", "Denied. Do not retry.", input.arguments(), input.description());
 		}
 		long remainingMillis = timeLeft.getAsLong();
-		status(call, "running");
+		status(call, "running", input.arguments(), input.description());
 		try {
-			String output = this.builtins.contains(name) ? tool.call(call.arguments()) : invoke(tool, call, remainingMillis);
+			String output = this.builtins.contains(name) ? tool.call(input.arguments())
+					: invoke(tool, call, input.arguments(), remainingMillis);
 			return result(call, "succeeded", AgentPrompts.excerpt(output == null ? "" : output,
-					Math.min(32000, this.agent.contextChars() / 3)));
+					Math.min(32000, this.agent.contextChars() / 3)), input.arguments(), input.description());
 		}
 		catch (TimeoutException timeout) {
 			this.denied.add(name);
-			return result(call, "timeout", "Timed out. Outcome unknown. Do not retry.");
+			return result(call, "timeout", "Timed out. Outcome unknown. Do not retry.", input.arguments(),
+					input.description());
 		}
 		catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
@@ -98,8 +96,15 @@ final class ToolExecutor {
 				throw new CancellationException();
 			}
 			this.denied.add(name);
-			return result(call, "failed", "Tool failed. Do not retry.");
+			return result(call, "failed", "Tool failed. Do not retry.", input.arguments(), input.description());
 		}
+	}
+
+	private static CallInput prepared(ToolCallback tool, String arguments) {
+		if (!(tool instanceof ToolDescriptionCallback described)) {
+			return new CallInput(arguments, null);
+		}
+		return new CallInput(described.cleanArguments(arguments), described.description(arguments));
 	}
 
 	private static boolean validArguments(String arguments) {
@@ -107,30 +112,39 @@ final class ToolExecutor {
 			return false;
 		}
 		try {
-			return JSON.readTree(arguments).isObject();
+			return ToolDescriptionCallback.JSON.readTree(arguments).isObject();
 		}
 		catch (JacksonException malformed) {
 			return false;
 		}
 	}
 
-	private boolean permitted(ToolCall call, ToolCallback tool) {
+	private boolean permitted(ToolCall call, ToolCallback tool, String arguments, String description) {
 		String name = call.name();
 		Decision configured = this.agent.permissions().get(name);
-		Decision dynamic = this.policy == null ? null : this.policy.decide(this.run, name, call.arguments());
+		Decision dynamic = this.policy == null ? null : this.policy.decide(this.run, name, arguments);
 		if (configured == Decision.DENY || dynamic == Decision.DENY || this.policy != null && dynamic == null) {
 			return false;
 		}
 		boolean ask = configured == Decision.ASK || dynamic == Decision.ASK || tool.getToolMetadata().requiresConfirmation()
 				|| (configured == null && dynamic == null && !this.builtins.contains(name));
-		return !ask || "allow".equals(this.channel.ask("permission", Map.of("name", name, "arguments", call.arguments())));
+		if (!ask) {
+			return true;
+		}
+		Map<String, Object> data = new LinkedHashMap<>();
+		data.put("name", name);
+		data.put("arguments", arguments);
+		if (description != null) {
+			data.put("description", description);
+		}
+		return "allow".equals(this.channel.ask("permission", data));
 	}
 
-	private String invoke(ToolCallback tool, ToolCall call, long remainingMillis) throws InterruptedException,
-			ExecutionException, TimeoutException {
+	private String invoke(ToolCallback tool, ToolCall call, String arguments, long remainingMillis)
+			throws InterruptedException, ExecutionException, TimeoutException {
 		ToolContext context = new ToolContext(Map.of("userId", this.run.userId(), "sessionId", this.run.sessionId(),
 				"agentId", this.agent.id(), "attachments", this.run.attachments()));
-		var future = this.workers.submit(() -> tool.call(call.arguments(), context));
+		var future = this.workers.submit(() -> tool.call(arguments, context));
 		long timeout = Math.min(remainingMillis, this.agent.toolTimeoutSeconds() * 1000L);
 		if (this.agent.backgroundTools().contains(call.name())) {
 			return this.tasks.start(call.name(), future, timeout);
@@ -143,25 +157,31 @@ final class ToolExecutor {
 		}
 	}
 
-	private ToolResponse result(ToolCall call, String status, String output) {
-		emitTool(call, status, output == null ? "" : output);
+	private ToolResponse result(ToolCall call, String status, String output, String arguments, String description) {
+		emitTool(call, status, output == null ? "" : output, arguments, description);
 		return new ToolResponse(call.id(), call.name(), output);
 	}
 
-	private void status(ToolCall call, String status) {
-		emitTool(call, status, null);
+	private void status(ToolCall call, String status, String arguments, String description) {
+		emitTool(call, status, null, arguments, description);
 	}
 
-	private void emitTool(ToolCall call, String status, String result) {
+	private void emitTool(ToolCall call, String status, String result, String arguments, String description) {
 		Map<String, Object> data = new LinkedHashMap<>();
 		data.put("id", call.id());
 		data.put("name", call.name());
 		data.put("status", status);
-		data.put("arguments", call.arguments() == null ? "" : call.arguments());
+		data.put("arguments", arguments == null ? "" : arguments);
+		if (description != null) {
+			data.put("description", description);
+		}
 		if (result != null) {
 			data.put("result", result);
 		}
 		this.channel.emit("tool", data);
+	}
+
+	private record CallInput(String arguments, String description) {
 	}
 
 }

@@ -396,8 +396,16 @@
   byId('interaction').querySelector('button').click();
   await tick();
   connection.emit(3, 'answered', {interactionId:'q'});
-  connection.emit(4, 'permission', {name:'report', arguments:{}, interactionId:'p'});
-  byId('interaction').querySelector('button').click();
+  connection.emit(4, 'permission', {
+    name:'report', description:'生成月度报告', arguments:{range:'May'}, interactionId:'p'
+  });
+  const permissionPanel = byId('interaction');
+  assert(permissionPanel.querySelector('.permission-description')?.textContent === '生成月度报告',
+    'Permission description missing from interaction panel');
+  assert(permissionPanel.querySelector('.permission-tool')?.textContent === 'report'
+    && permissionPanel.querySelector('pre')?.textContent.includes('May'),
+    'Permission panel should keep tool name and arguments visible');
+  permissionPanel.querySelector('button').click();
   await tick();
   assert(count('/answers') === 2, 'Interaction answers missing');
   connection.emit(5, 'answered', {interactionId:'p'});
@@ -410,17 +418,26 @@
   connection.emit(8, 'delta', {text:'ing '});
   const toolArgs = JSON.stringify({path:'/tmp/demo.txt', lines:10});
   const toolResult = JSON.stringify({ok:true, value:5.5});
-  connection.emit(9, 'tool', {id:'tool', name:'report', status:'running', arguments:toolArgs});
+  const toolDescription = '读取演示文件';
+  connection.emit(9, 'tool', {
+    id:'tool', name:'report', description:toolDescription, status:'running', arguments:toolArgs
+  });
   const toolRow = turn.querySelector('details.tool-row');
   assert(toolRow && toolRow.tagName === 'DETAILS' && !toolRow.open && toolRow.dataset.status === 'running',
     'Running tool row should be a collapsed details element');
-  assert(toolRow.querySelector('.tool-name')?.textContent === 'report', 'Tool name missing from summary');
+  assert(toolRow.querySelector('.tool-name')?.textContent === toolDescription,
+    'Tool description missing from summary');
+  assert(toolRow.querySelector('summary').title.includes(toolDescription)
+    && toolRow.querySelector('summary').title.includes('report'),
+    'Tool summary title should include description and raw tool name');
   const runningSummaryText = toolRow.querySelector('summary').textContent.trim();
-  assert(runningSummaryText === 'report' && !/已完成|Completed|运行中|Running/.test(runningSummaryText),
+  assert(runningSummaryText === toolDescription && !/已完成|Completed|运行中|Running/.test(runningSummaryText),
     'Tool summary should not show visible status text');
   assert(toolRow.querySelector('.spin') && toolRow.querySelector('.status-running'), 'Running tool should show spinner');
   toolRow.querySelector('summary').click();
   assert(toolRow.open, 'Tool row should expand on summary click');
+  assert(toolRow.querySelector('.tool-detail-name')?.textContent === 'report',
+    'Expanded tool detail should keep the raw tool name');
   const runningSections = toolRow.querySelectorAll('.tool-section');
   assert(runningSections.length === 1, 'Running tool should show arguments only');
   assert(['Arguments','参数'].includes(runningSections[0].querySelector('.tool-label')?.textContent),
@@ -428,12 +445,14 @@
   const argsJson = toolRow.querySelector('.tool-json');
   assert(argsJson && argsJson.textContent === JSON.stringify(JSON.parse(toolArgs), null, 2)
     && argsJson.textContent.includes('\n  "path"'), 'Tool arguments should be pretty-printed JSON');
-  connection.emit(10, 'tool', {id:'tool', name:'report', status:'succeeded', arguments:toolArgs, result:toolResult});
+  connection.emit(10, 'tool', {
+    id:'tool', name:'report', description:toolDescription, status:'succeeded', arguments:toolArgs, result:toolResult
+  });
   assert(toolRow.open, 'Expanded tool row should preserve its open state across status updates');
   assert(toolRow.dataset.status === 'succeeded' && toolRow.querySelector('.status-succeeded')
     && !toolRow.querySelector('.spin'), 'Succeeded tool status icon missing');
-  assert(toolRow.querySelector('summary').textContent.trim() === 'report',
-    'Succeeded tool summary should not show visible status text');
+  assert(toolRow.querySelector('summary').textContent.trim() === toolDescription,
+    'Succeeded tool summary should show the description without visible status text');
   const completedSections = toolRow.querySelectorAll('.tool-section');
   assert(completedSections.length === 2, 'Succeeded tool should show arguments and result');
   assert(['Result','结果'].includes(completedSections[1].querySelector('.tool-label')?.textContent),

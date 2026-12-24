@@ -18,25 +18,31 @@ import org.springframework.util.MimeTypeUtils;
 
 final class AgentPrompts {
 
+	private static final String TOOL_DESCRIPTION_INSTRUCTION = "Tool calls: always include the `description` argument "
+			+ "with one short sentence in the user's language (max 200 characters) describing what this specific call is "
+			+ "doing for the user; it is shown instead of the raw tool name.";
+
 	private AgentPrompts() {
 	}
 
 	static List<Message> messages(AgentDefinition definition, AgentRun run, Map<String, AgentSkill> skills) {
 		List<Message> messages = new ArrayList<>();
 		String prompt = definition.systemPrompt();
-		if (prompt != null && !prompt.isBlank() || !definition.skills().isEmpty() || !definition.delegates().isEmpty()) {
-			StringBuilder instructions = new StringBuilder(prompt == null ? "" : prompt);
-			if (!definition.skills().isEmpty()) {
-				instructions.append("\nAvailable skills (load_skill):");
-				for (String skill : definition.skills()) {
-					instructions.append("\n- ").append(skill).append(": ").append(skills.get(skill).description());
-				}
+		StringBuilder instructions = new StringBuilder(prompt == null ? "" : prompt);
+		if (!definition.skills().isEmpty()) {
+			instructions.append('\n').append("Available skills (load_skill):");
+			for (String skill : definition.skills()) {
+				instructions.append("\n- ").append(skill).append(": ").append(skills.get(skill).description());
 			}
-			if (!definition.delegates().isEmpty()) {
-				instructions.append("\nAvailable delegates (spawn_agent): ").append(definition.delegates());
-			}
-			messages.add(new SystemMessage(instructions.toString()));
 		}
+		if (!definition.delegates().isEmpty()) {
+			instructions.append('\n').append("Available delegates (spawn_agent): ").append(definition.delegates());
+		}
+		if (!instructions.isEmpty()) {
+			instructions.append('\n');
+		}
+		instructions.append(TOOL_DESCRIPTION_INSTRUCTION);
+		messages.add(new SystemMessage(instructions.toString()));
 		for (AgentMessage item : run.history()) {
 			switch (item.role()) {
 				case "user" -> messages.add(new UserMessage(item.content()));

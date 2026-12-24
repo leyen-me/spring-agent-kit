@@ -151,6 +151,8 @@ textarea::placeholder { color:var(--muted) }
 #interaction>strong::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--accent-ink); box-shadow:var(--ring) }
 #interaction p { margin:4px 0 }
 #interaction pre { margin:8px 0; padding:9px 12px; font-size:12px; border:1px solid var(--line); background:var(--subtle) }
+#interaction .permission-description { margin:6px 0 2px; color:var(--ink); font-weight:550 }
+#interaction .permission-tool { margin:2px 0; color:var(--muted); font:12px/1.6 var(--mono) }
 #interaction button { display:inline-flex; margin:6px 6px 0 0; padding:6px 14px; border:1px solid var(--line); font-weight:550 }
 #interaction[data-type=permission] button:first-of-type { border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
 #interaction button:hover:not(:disabled) { border-color:var(--accent-ink) }
@@ -198,6 +200,8 @@ article { word-break:normal; overflow-wrap:anywhere; font-size:15px; line-height
 .tool-row[data-status=running] .tool-status,.tool-row[data-status=succeeded] .tool-status { color:var(--accent-ink) }
 .tool-row[data-status=failed] .tool-status,.tool-row[data-status=denied] .tool-status,.tool-row[data-status=timeout] .tool-status,.tool-row[data-status=cancelled] .tool-status { color:var(--danger) }
 .tool-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); font:12.5px/1.6 var(--mono) }
+.tool-name.tool-description { font-family:inherit }
+.tool-detail-name { color:var(--muted); font:12px/1.6 var(--mono); overflow-wrap:anywhere }
 .tool-chevron { width:14px; height:14px; color:var(--muted); transition:transform .18s var(--ease) }
 .tool-row[open] .tool-chevron { transform:rotate(180deg) }
 .tool-detail { display:flex; flex-direction:column; gap:10px; min-width:0; padding:10px; border-top:1px solid var(--line) }

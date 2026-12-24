@@ -4,12 +4,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import io.github.springagentkit.core.AgentAttachment;
 import io.github.springagentkit.core.AgentChannel;
+import io.github.springagentkit.core.AgentDefinition;
 import io.github.springagentkit.core.AgentEngine;
 import io.github.springagentkit.core.AgentInfo;
 import io.github.springagentkit.core.AgentMessage;
@@ -20,8 +23,10 @@ import io.github.springagentkit.core.ModelInfo;
 import io.github.springagentkit.core.ServiceAgentEngine;
 import io.github.springagentkit.core.SkillInfo;
 import io.github.springagentkit.core.SpringAiAgentEngine;
+import io.github.springagentkit.core.ToolPolicy;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
+import tools.jackson.databind.json.JsonMapper;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.AssistantMessage;
@@ -39,7 +44,10 @@ import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.ai.tool.annotation.Tool;
+import org.springframework.ai.tool.definition.ToolDefinition;
+import org.springframework.ai.tool.metadata.ToolMetadata;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -51,6 +59,8 @@ import static org.mockito.Mockito.when;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class AgentEngineTests {
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final ScriptedModel model = new ScriptedModel();
 	private final OrderTools orders = new OrderTools();
@@ -142,6 +152,163 @@ class AgentEngineTests {
 					.containsEntry("arguments", "{\"number\":3}");
 			assertThat((String) this.channel.toolEvents.get(1).get("result")).contains("alice:3").isNotBlank();
 		});
+	}
+
+	@Test
+	void exposedToolSchemasRequireGeneratedDescription() throws Exception {
+		configured().run(context -> {
+			this.model.call("order", "{\"number\":3}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
+			var order = callback(callbacks, "order");
+			var todo = callback(callbacks, "todo_write");
+			var orderSchema = JSON.readTree(order.getToolDefinition().inputSchema());
+			var todoSchema = JSON.readTree(todo.getToolDefinition().inputSchema());
+			assertDescriptionProperty(orderSchema);
+			assertDescriptionProperty(todoSchema);
+			assertThat(orderSchema.get("properties").has("number")).isTrue();
+			assertThat(todoSchema.get("properties").has("text")).isTrue();
+			assertThat(orderSchema.has("additionalProperties")).isTrue();
+			assertThat(order.getToolDefinition().description()).isEqualTo("Read an order");
+			assertThat(todo.getToolDefinition().description()).isEqualTo(
+					"Show or update the user-visible plan as a Markdown checklist with task statuses.");
+			assertThat(this.model.prompts.get(0).getSystemMessage().getText()).contains("`description` argument");
+		});
+	}
+
+	@Test
+	void descriptionIsStrippedFromInvocationPermissionAndEvents() {
+		configured().run(context -> {
+			this.model.call("order", "{\"number\":3,\"description\":\"查询订单 3\"}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.orders.calls.get()).isOne();
+			assertThat(this.channel.interactions).hasSize(1);
+			assertThat(this.channel.interactions.get(0))
+					.containsEntry("name", "order")
+					.containsEntry("description", "查询订单 3")
+					.containsEntry("arguments", "{\"number\":3}");
+			assertThat(this.channel.toolEvents).hasSize(2).allSatisfy(event -> assertThat(event)
+					.containsEntry("description", "查询订单 3")
+					.containsEntry("arguments", "{\"number\":3}"));
+			var messages = this.model.prompts.get(1).getInstructions();
+			assertThat(messages.get(messages.size() - 1)).isInstanceOfSatisfying(ToolResponseMessage.class,
+					result -> assertThat(result.getResponses().get(0).responseData()).contains("alice:3"));
+		});
+	}
+
+	@Test
+	void policyReceivesCleanArgumentsWithoutGeneratedDescription() {
+		var seen = new AtomicReference<String>();
+		configured().withBean(ToolPolicy.class, () -> (run, name, arguments) -> {
+			seen.set(arguments);
+			return ToolPolicy.Decision.ALLOW;
+		}).run(context -> {
+			this.model.call("order", "{\"description\":\"读取订单\",\"number\":5}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(seen.get()).isEqualTo("{\"number\":5}");
+			assertThat(this.orders.calls.get()).isOne();
+			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event)
+					.containsEntry("description", "读取订单")
+					.containsEntry("arguments", "{\"number\":5}"));
+		});
+	}
+
+	@Test
+	void absentBlankAndInvalidDescriptionsFallBackGracefully() {
+		configured().run(context -> {
+			String longDescription = "说".repeat(250);
+			this.model.call("order", "{\"number\":1}");
+			this.model.call("order", "{\"number\":2,\"description\":\"   \"}");
+			this.model.call("order", "{\"number\":3,\"description\":123}");
+			this.model.call("order", "{\"number\":4,\"description\":\"" + longDescription + "\"}");
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.orders.calls.get()).isEqualTo(4);
+			assertThat(this.channel.toolEvents).hasSize(8);
+			for (int i = 0; i < 4; i++) {
+				String id = "id" + i;
+				int number = i + 1;
+				var events = this.channel.toolEvents.stream().filter(event -> id.equals(event.get("id"))).toList();
+				assertThat(events).hasSize(2).allSatisfy(event -> assertThat(event)
+						.containsEntry("arguments", "{\"number\":" + number + "}"));
+				if (i < 3) {
+					assertThat(events).allSatisfy(event -> assertThat(event).doesNotContainKey("description"));
+				}
+				else {
+					assertThat(events).allSatisfy(event -> assertThat(event)
+							.containsEntry("description", "说".repeat(200)));
+				}
+			}
+		});
+	}
+
+	@Test
+	void preservesExistingDescriptionPropertyAndToolMetadata() throws Exception {
+		String schema = "{\"type\":\"object\",\"properties\":{\"description\":{\"type\":\"string\","
+				+ "\"description\":\"Existing\"},\"id\":{\"type\":\"integer\"}},\"required\":[\"description\"],"
+				+ "\"additionalProperties\":false}";
+		var tool = new SimpleTool("existing", "Existing tool", schema, true, true);
+		var agent = AgentDefinition.of("test", "Test", "Help.", List.of("existing"));
+		this.model.call("existing", "{\"description\":\"显示已有说明\",\"id\":7}");
+		try (var engine = new SpringAiAgentEngine(this.model, List.of(agent), Map.of("existing", tool), Map.of(), null)) {
+			engine.run(new AgentRun("test", null, "alice", "s1", List.of(), "hi", List.of()), this.channel);
+			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
+			var exposed = callback(callbacks, "existing");
+			assertThat(exposed.getToolDefinition().inputSchema()).isEqualTo(schema);
+			assertThat(exposed.getToolMetadata().requiresConfirmation()).isTrue();
+			assertThat(exposed.getToolMetadata().returnDirect()).isTrue();
+			assertThat(tool.arguments).containsExactly("{\"description\":\"显示已有说明\",\"id\":7}");
+			assertThat(this.channel.interactions).hasSize(1);
+			assertThat(this.channel.interactions.get(0)).containsEntry("description", "显示已有说明");
+			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event)
+					.containsEntry("description", "显示已有说明")
+					.containsEntry("arguments", "{\"description\":\"显示已有说明\",\"id\":7}"));
+		}
+	}
+
+	@Test
+	void malformedMissingAndNonObjectSchemasFallBackToOriginalDefinitions() {
+		var malformed = new SimpleTool("malformed", "Malformed", "not-json", false, false);
+		var nonObject = new SimpleTool("non_object", "Array schema", "[]", false, false);
+		var missing = new SimpleTool("missing_schema", "Missing schema", null, false, false);
+		var agent = AgentDefinition.of("test", "Test", "Help.",
+				List.of("malformed", "non_object", "missing_schema"));
+		Map<String, ToolCallback> tools = Map.of("malformed", malformed, "non_object", nonObject, "missing_schema",
+				missing);
+		this.model.call("malformed", "{\"x\":1}");
+		this.model.call("non_object", "{\"y\":2,\"description\":\"business\"}");
+		this.model.call("missing_schema", "{\"z\":3}");
+		try (var engine = new SpringAiAgentEngine(this.model, List.of(agent), tools, Map.of(), null)) {
+			engine.run(new AgentRun("test", null, "alice", "s1", List.of(), "hi", List.of()), this.channel);
+			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
+			assertThat(callback(callbacks, "malformed").getToolDefinition().inputSchema()).isEqualTo("not-json");
+			assertThat(callback(callbacks, "non_object").getToolDefinition().inputSchema()).isEqualTo("[]");
+			assertThat(callback(callbacks, "missing_schema").getToolDefinition().inputSchema()).isNull();
+			assertThat(malformed.arguments).containsExactly("{\"x\":1}");
+			assertThat(nonObject.arguments).containsExactly("{\"y\":2,\"description\":\"business\"}");
+			assertThat(missing.arguments).containsExactly("{\"z\":3}");
+			assertThat(this.channel.toolEvents).allSatisfy(event -> assertThat(event).doesNotContainKey("description"));
+		}
+	}
+
+	private static void assertDescriptionProperty(tools.jackson.databind.JsonNode schema) {
+		assertThat(schema.get("type").asString()).isEqualTo("object");
+		var properties = schema.get("properties");
+		assertThat(properties).isNotNull();
+		var description = properties.get("description");
+		assertThat(description).isNotNull();
+		assertThat(description.get("type").asString()).isEqualTo("string");
+		assertThat(description.get("description").asString()).isNotBlank();
+		var required = schema.get("required");
+		assertThat(required.isArray()).isTrue();
+		List<String> names = new ArrayList<>();
+		for (var item : required) {
+			names.add(item.asString());
+		}
+		assertThat(names).contains("description");
+	}
+
+	private static ToolCallback callback(List<ToolCallback> callbacks, String name) {
+		return callbacks.stream().filter(item -> item.getToolDefinition().name().equals(name)).findFirst().orElseThrow();
 	}
 
 	@Test
@@ -477,6 +644,42 @@ class AgentEngineTests {
 		}
 	}
 
+	record TestDefinition(String name, String description, String inputSchema) implements ToolDefinition {
+	}
+
+	static class SimpleTool implements ToolCallback {
+		final ToolDefinition definition;
+		final ToolMetadata metadata;
+		final List<String> arguments = new CopyOnWriteArrayList<>();
+
+		SimpleTool(String name, String description, String schema, boolean requiresConfirmation, boolean returnDirect) {
+			this.definition = new TestDefinition(name, description, schema);
+			this.metadata = ToolMetadata.builder().requiresConfirmation(requiresConfirmation)
+				.returnDirect(returnDirect).build();
+		}
+
+		@Override
+		public ToolDefinition getToolDefinition() {
+			return this.definition;
+		}
+
+		@Override
+		public ToolMetadata getToolMetadata() {
+			return this.metadata;
+		}
+
+		@Override
+		public String call(String arguments) {
+			this.arguments.add(arguments);
+			return "ok";
+		}
+
+		@Override
+		public String call(String arguments, ToolContext context) {
+			return call(arguments);
+		}
+	}
+
 	static class ScriptedModel implements ChatModel {
 		final List<Prompt> prompts = new ArrayList<>();
 		final List<AssistantMessage> calls = new ArrayList<>();
@@ -518,6 +721,7 @@ class AgentEngineTests {
 	static class Collector implements AgentChannel {
 		final List<String> events = new ArrayList<>();
 		final List<Map<String, Object>> toolEvents = new ArrayList<>();
+		final List<Map<String, Object>> interactions = new ArrayList<>();
 		boolean allow = true;
 		String answer;
 		String reasoning = "";
@@ -539,6 +743,7 @@ class AgentEngineTests {
 		@Override
 		public String ask(String type, Map<String, Object> data) {
 			this.events.add(type);
+			this.interactions.add(data);
 			return this.allow ? "allow" : "deny";
 		}
 

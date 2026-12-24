@@ -39,10 +39,11 @@ class OfflineDemo {
 					channel.emit("plan", Map.of("text", "Prepare a sample report"));
 					String period = channel.ask("question", Map.of("question", "Report period?",
 							"options", List.of("Week", "Month")));
+					String description = "Generate the sample report";
 					String approval = channel.ask("permission", Map.of("name", "simulateReport",
-							"arguments", Map.of("period", period)));
+							"description", description, "arguments", Map.of("period", period)));
 					boolean allowed = approval.equals("allow");
-					channel.emit("tool", Map.of("name", "simulateReport", "id", "sample",
+					channel.emit("tool", Map.of("name", "simulateReport", "description", description, "id", "sample",
 							"status", allowed ? "succeeded" : "denied"));
 					response = allowed ? "### Example report\n\nPeriod: " + period + "\n\n- Orders: **23**\n- Returns: **2**"
 							: "Report skipped.";
