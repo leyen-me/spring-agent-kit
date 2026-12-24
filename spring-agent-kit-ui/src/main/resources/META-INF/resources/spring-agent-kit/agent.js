@@ -911,12 +911,12 @@
     return node;
   }
 
+  // Current rows stay visible until the response arrives, so refreshes do not flash.
   async function list(reset = true) {
     const version = ++listVersion;
-    if (reset) {
-      offset = 0;
-      el('sessions').replaceChildren();
-    }
+    const sessions = el('sessions');
+    if (reset) offset = 0;
+    sessions.setAttribute('aria-busy', 'true');
     const params = new URLSearchParams({offset, limit:100, q:el('query').value.trim()});
     el('more').hidden = true;
     try {
@@ -924,18 +924,27 @@
       if (version !== listVersion) return;
       offset += items.length;
       const filter = el('filter').value;
+      const rows = document.createDocumentFragment();
       for (const item of items) {
         if (filter === 'archived' ? !item.archived : item.archived || (filter === 'pinned' && !item.pinned)) continue;
         const row = button((item.pinned ? '☆ ' : '') + item.title, () => select(item));
         row.title = item.title + ' · ' + new Date(item.updatedAt).toLocaleString();
         if (item.status !== 'idle') row.append(create('small', t(item.status)));
         row.classList.toggle('active', item.id === session?.id);
-        el('sessions').append(row);
+        if (item.id === session?.id) row.setAttribute('aria-current', 'true');
+        rows.append(row);
       }
+      if (reset) sessions.replaceChildren(rows);
+      else sessions.append(rows);
       el('more').hidden = items.length < 100;
-      if (!el('sessions').children.length) el('sessions').append(create('div', t('empty'), 'empty-state'));
+      if (!sessions.children.length) sessions.append(create('div', t('empty'), 'empty-state'));
+      sessions.removeAttribute('aria-busy');
     } catch (error) {
-      if (version === listVersion) el('sessions').append(button(t('retry'), () => list()));
+      if (version !== listVersion) return;
+      const retry = button(t('retry'), () => list());
+      if (reset) sessions.replaceChildren(retry);
+      else sessions.append(retry);
+      sessions.removeAttribute('aria-busy');
     }
   }
   let searchTimer;
@@ -1195,6 +1204,7 @@
       node.textContent = '';
       node.title = '';
       node.classList.remove('warn');
+      node.style.removeProperty('--usage');
       return;
     }
     const limit = currentMetadata().contextLength;
@@ -1203,6 +1213,7 @@
     node.textContent = formatCompact(used) + ' / ' + formatCompact(limit) + ' (' + percent + '%)';
     node.title = t('context') + ' ' + node.textContent + ' · ' + t('usage') + ' ' + usage.join(' / ');
     node.classList.toggle('warn', percent >= 80);
+    node.style.setProperty('--usage', Math.min(100, percent));
   }
   el('agents').onchange = () => {
     closeSlashMenu();
@@ -1460,6 +1471,7 @@
   function newTurn(id, text, attachments = [], skill = '') {
     messages.querySelectorAll('.retry').forEach(item => item.hidden = true);
     const article = create('article');
+    article.dataset.state = 'running';
     const details = create('details', null, 'process');
     details.open = true;
     const summary = create('summary', t('running') + '…');
@@ -1629,6 +1641,7 @@
   function interaction(type, data) {
     const panel = el('interaction');
     panel.hidden = false;
+    panel.dataset.type = type;
     panel.replaceChildren(create('strong', t(type)));
     const answer = value => request(sessionPath() + '/answers', {interactionId:data.interactionId,answer:value});
     if (type === 'permission') {
@@ -1742,6 +1755,7 @@
         break;
       case 'permission': case 'question':
         status = 'waiting_user';
+        turn.article.dataset.state = 'waiting';
         summary.textContent = t(status);
         steps.append(create('div', data.question || data.name));
         interaction(type, data);
@@ -1749,10 +1763,12 @@
       case 'answered':
         el('interaction').hidden = true;
         status = 'running';
+        turn.article.dataset.state = 'running';
         summary.textContent = t(status) + '…';
         break;
       case 'done': case 'error': case 'cancelled': {
         status = 'idle';
+        turn.article.dataset.state = type;
         el('interaction').hidden = true;
         summary.textContent = t(type);
         if (!turn.manual) details.open = el('expand').checked;

@@ -23,6 +23,10 @@
     if (open && !frame.src) frame.src = url.href;
     button.textContent = open ? '×' : '✦';
     frame.style.display = open ? 'block' : 'none';
+    if (open && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
+      frame.animate?.([{opacity:0, transform:'translateY(8px)'}, {opacity:1, transform:'none'}],
+        {duration:200, easing:'ease-out'});
+    }
     button.setAttribute('aria-expanded', String(open));
     if (open) frame.focus();
     else if (frame.src) button.focus();
