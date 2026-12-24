@@ -498,6 +498,7 @@
     files:['最多 4 个文件，合计 5 MiB，仅限文本、Markdown、CSV、JSON、PNG、JPEG、WebP',
       'Up to 4 files, 5 MiB total. Text, Markdown, CSV, JSON, PNG, JPEG or WebP only'],
     visionUnsupported:['当前模型不支持图片附件','The current model does not support image attachments'],
+    drop:['松开以添加文件','Drop files to attach'],
     disconnect:['连接中断，点击重新连接','Disconnected. Click to reconnect'],
     brainstorm:['一起头脑风暴','Brainstorm ideas'], write:['帮我润色文案','Improve my writing'], organize:['制定行动计划','Build a plan']
   };
@@ -1269,6 +1270,7 @@
   }
   function controls() {
     if (busy) closeSlashMenu();
+    if (busy) setDrop(false);
     const running = ['running','waiting_user'].includes(status);
     el('mode').hidden = !running;
     if (!running || files.length) el('mode').value = 'queue';
@@ -1952,6 +1954,82 @@
         {type:mimeType, lastModified:Date.now()});
     }));
   });
+  function isFileDrag(event) {
+    const transfer = event.dataTransfer;
+    if (!transfer) return false;
+    const types = Array.from(transfer.types || []);
+    if (types.includes('Files')) return true;
+    if (types.length) return false;
+    return Array.from(transfer.items || []).some(item => item?.kind === 'file');
+  }
+  function droppedFiles(transfer) {
+    if (!transfer) return [];
+    const selected = Array.from(transfer.files || []);
+    if (selected.length) return selected;
+    const fallback = [];
+    for (const item of Array.from(transfer.items || [])) {
+      if (item?.kind !== 'file') continue;
+      const file = item.getAsFile?.();
+      if (file) fallback.push(file);
+    }
+    return fallback;
+  }
+  const form = el('sak-form');
+  const dropHint = create('div', t('drop'), 'sak-drop-hint');
+  dropHint.setAttribute('aria-hidden', 'true');
+  form.append(dropHint);
+  let dragDepth = 0;
+  function setDrop(active) {
+    form.classList.toggle('sak-drop', active);
+    if (!active) dragDepth = 0;
+  }
+  form.addEventListener('dragenter', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    if (busy || input.readOnly) return;
+    dragDepth++;
+    setDrop(true);
+  });
+  form.addEventListener('dragover', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      try { event.dataTransfer.dropEffect = 'copy'; } catch { /* Synthetic events may be read-only. */ }
+    }
+    if (busy || input.readOnly) {
+      setDrop(false);
+      return;
+    }
+    setDrop(true);
+  });
+  form.addEventListener('dragleave', event => {
+    if (!isFileDrag(event)) return;
+    const next = event.relatedTarget;
+    if (next && form.contains(next)) return;
+    if (next) {
+      setDrop(false);
+      return;
+    }
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) setDrop(false);
+  });
+  form.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    setDrop(false);
+    if (busy || input.readOnly) return;
+    addFiles(droppedFiles(event.dataTransfer));
+  });
+  document.addEventListener('dragover', event => {
+    if (isFileDrag(event)) event.preventDefault();
+  });
+  document.addEventListener('drop', event => {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    setDrop(false);
+  });
+  window.addEventListener('dragend', () => setDrop(false));
+  window.addEventListener('blur', () => setDrop(false));
   el('attach').onclick = () => el('upload').click();
   el('upload').onchange = event => {
     const selected = Array.from(event.target.files || []);

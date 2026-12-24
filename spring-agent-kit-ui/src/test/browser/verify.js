@@ -703,6 +703,55 @@
     && /最多 4 个文件|Up to 4 files/.test(byId('status').textContent);
   const visionNoticeShown = () => byId('status').classList.contains('error')
     && /不支持图片附件|does not support image attachments/i.test(byId('status').textContent);
+  const form = byId('sak-form');
+  const drag = (type, {types = ['Files'], files = [], items = [], relatedTarget = null, target = field} = {}) => {
+    const event = new Event(type, {bubbles:true, cancelable:true});
+    const dataTransfer = {types, files, items, dropEffect:'none', effectAllowed:'all'};
+    Object.defineProperty(event, 'dataTransfer', {value:dataTransfer});
+    Object.defineProperty(event, 'relatedTarget', {value:relatedTarget});
+    target.dispatchEvent(event);
+    return {event, dataTransfer};
+  };
+  const dropShown = () => form.classList.contains('sak-drop')
+    && getComputedStyle(form.querySelector('.sak-drop-hint')).display !== 'none';
+  const dropHint = form.querySelector('.sak-drop-hint');
+  assert(dropHint && /松开以添加文件|Drop files to attach/.test(dropHint.textContent),
+    'Composer should contain a translated drop hint');
+
+  const textDragOver = drag('dragover', {types:['text/plain'], target:field});
+  assert(!textDragOver.event.defaultPrevented && !dropShown(),
+    'Non-file dragover must not be intercepted or show drop state');
+  const textDrop = drag('drop', {types:['text/plain'], target:field});
+  assert(!textDrop.event.defaultPrevented && !dropShown() && byId('files').children.length === 0,
+    'Non-file drop must not be intercepted');
+  const bodyTextDragOver = drag('dragover', {types:['text/plain'], target:document.body});
+  assert(!bodyTextDragOver.event.defaultPrevented, 'Window guard must ignore non-file drags');
+
+  const fileEnter = drag('dragenter', {types:['Files'], files:[pngFile()], target:field});
+  assert(fileEnter.event.defaultPrevented && dropShown(), 'File dragenter should prevent default and show drop state');
+  const fileOver = drag('dragover', {types:['Files'], files:[pngFile()], target:field});
+  assert(fileOver.event.defaultPrevented && fileOver.dataTransfer.dropEffect === 'copy' && dropShown(),
+    'File dragover should set copy effect and keep drop state');
+  drag('dragleave', {types:['Files'], target:form, relatedTarget:field});
+  assert(dropShown(), 'Leaving to a child element should keep drop state');
+  drag('dragleave', {types:['Files'], target:form, relatedTarget:document.body});
+  assert(!dropShown(), 'Leaving the composer should clear drop state');
+  drag('dragenter', {types:['Files'], files:[pngFile()], target:field});
+  assert(dropShown(), 'Second file dragenter should show drop state');
+  drag('dragleave', {types:['Files'], target:field});
+  assert(!dropShown(), 'Dragleave without relatedTarget should clear drop state');
+
+  drag('dragenter', {types:['Files'], files:[pngFile()], target:field});
+  assert(dropShown(), 'File dragenter should show drop state before outside drop');
+  const bodyFileOver = drag('dragover', {types:['Files'], target:document.body});
+  assert(bodyFileOver.event.defaultPrevented, 'Document dragover should prevent default for file drags');
+  const bodyFileDrop = drag('drop', {types:['Files'], files:[pngFile('outside.png')], target:document.body});
+  assert(bodyFileDrop.event.defaultPrevented && !dropShown() && byId('files').children.length === 0,
+    'Dropping a file outside the composer should clear state without attaching');
+
+  const nonVisionDrop = drag('drop', {types:['Files'], files:[pngFile('drop.png')], target:field});
+  assert(nonVisionDrop.event.defaultPrevented && !dropShown() && byId('files').children.length === 0
+    && visionNoticeShown(), 'Non-vision dropped image should show visionUnsupported and not attach');
 
   const nonVisionEvent = paste({items:[imageItem(pngFile())], files:[pngFile()]});
   assert(nonVisionEvent.defaultPrevented, 'Non-vision image paste should be intercepted');
@@ -753,6 +802,39 @@
     && pasteMessage.attachments[0].data === pixelPng,
     'Pasted image payload should include base64 PNG attachment');
   assert(byId('files').children.length === 0, 'Sent pasted attachment should clear chips');
+
+  const dropEnter = drag('dragenter', {types:['Files'], files:[pngFile('dropped.png')], target:field});
+  assert(dropEnter.event.defaultPrevented && dropShown(), 'Vision file dragenter should show drop state');
+  const dropOver = drag('dragover', {types:['Files'], files:[pngFile('dropped.png')], target:field});
+  assert(dropOver.event.defaultPrevented && dropOver.dataTransfer.dropEffect === 'copy' && dropShown(),
+    'Vision file dragover should allow drop');
+  drag('dragleave', {types:['Files'], target:form, relatedTarget:document.body});
+  assert(!dropShown(), 'Vision dragleave should clear drop state');
+  drag('dragenter', {types:['Files'], files:[pngFile('dropped.png')], target:field});
+  const visionDrop = drag('drop', {types:['Files'], files:[pngFile('dropped.png')], target:field});
+  assert(visionDrop.event.defaultPrevented && !dropShown() && byId('files').children.length === 1
+    && byId('files').children[0].textContent === 'dropped.png', 'Dropped PNG should attach as a chip');
+  field.value = '拖入图片';
+  field.dispatchEvent(new Event('input'));
+  const dropCreateCount = count('/sessions');
+  const dropMessageCount = count('/messages');
+  enter(false);
+  assert(field.readOnly, 'Submission should make composer read-only while busy');
+  const busyOver = drag('dragover', {types:['Files'], files:[pngFile('ignored.png')], target:field});
+  assert(busyOver.event.defaultPrevented && !dropShown(), 'Busy composer should hide drop state');
+  const busyDrop = drag('drop', {types:['Files'], files:[pngFile('ignored.png')], target:field});
+  assert(busyDrop.event.defaultPrevented && !dropShown() && byId('files').children.length === 1
+    && byId('files').children[0].textContent === 'dropped.png', 'Busy composer should ignore drops');
+  await until(() => count('/sessions') === dropCreateCount
+    && count('/messages') === dropMessageCount + 1, 'Dropped image message submission failed');
+  const dropMessage = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+  assert(dropMessage.attachments.length === 1
+    && dropMessage.attachments[0].name === 'dropped.png'
+    && dropMessage.attachments[0].mimeType === 'image/png'
+    && dropMessage.attachments[0].data === pixelPng,
+    'Dropped image payload should include base64 PNG attachment');
+  assert(byId('files').children.length === 0 && !dropShown(),
+    'Sent dropped attachment should clear chips and drop state');
   byId('new').click();
   await tick();
   byId('agents').value = 'demo';

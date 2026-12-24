@@ -123,6 +123,9 @@ h1 { margin:18px 0 0; font-size:clamp(23px,2.6vw,31px); font-weight:620; line-he
 #composer,article { width:min(768px,100% - 40px); margin:0 auto; position:relative }
 #sak-form { position:relative; padding:12px 12px 10px; background:var(--surface); border:1px solid var(--line); border-radius:20px; box-shadow:var(--shadow-md); transition:border-color .18s ease,box-shadow .18s ease }
 #sak-form:focus-within { border-color:color-mix(in srgb,var(--accent-ink) 55%,var(--line)); box-shadow:var(--ring),var(--shadow-md) }
+#sak-form.sak-drop { border-color:var(--accent-ink); box-shadow:var(--ring),var(--shadow-md) }
+.sak-drop-hint { display:none; position:absolute; inset:-1px; z-index:4; align-items:center; justify-content:center; padding:12px; border:1.5px dashed var(--accent-ink); border-radius:20px; background:color-mix(in srgb,var(--tint) 88%,transparent); color:var(--accent-ink); font-size:13px; font-weight:600; letter-spacing:.01em; text-align:center; pointer-events:none }
+#sak-form.sak-drop .sak-drop-hint { display:flex }
 textarea { display:block; width:100%; font-size:16px; line-height:1.55; resize:none; padding:3px 6px; margin:0 0 10px; max-height:22dvh; field-sizing:content }
 textarea::placeholder { color:var(--muted) }
 #sak-input:focus { outline:none }
