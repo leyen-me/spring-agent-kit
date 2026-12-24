@@ -495,6 +495,9 @@
     cancelled:['已停止','Stopped'], done:['执行过程','Steps'], empty:['暂无对话','No chats yet'],
     queued:['排队中','Queued'], allow:['允许','Allow'], deny:['拒绝','Deny'], approve:['确认执行？','Allow this action?'],
     question:['回答问题','Answer'], permission:['需要授权','Approval required'], answer:['输入回答','Your answer'],
+    questionLabel:['问题','Question'], customAnswer:['自定义回答','Custom answer'],
+    previousQuestion:['上一题','Previous question'], nextQuestion:['下一题','Next question'],
+    submitAnswers:['提交回答','Submit answers'], questionPage:['问题页码','Question page'],
     usage:['输入 / 输出 / 缓存读取 / 缓存写入','Input / output / cache read / cache write'],
     context:['上下文','Context'], thinking:['思考','Thinking'],
     compaction:['已压缩上下文','Context compressed'], plan:['计划','Plan'],
@@ -2013,13 +2016,171 @@
           if (!el('confirm').checked || window.confirm(t('approve'))) return answer('allow');
         }), button(t('deny'), () => answer('deny')));
     } else {
-      body.append(create('p', data.question));
-      for (const option of data.options || []) body.append(button(option, () => answer(option)));
-      const field = create('input');
-      label(field, 'answer');
-      const submit = button(t('question'), () => field.value.trim() && answer(field.value.trim()));
-      field.onkeydown = event => { if (event.key === 'Enter' && !event.isComposing) submit.click(); };
-      body.append(create('br'), field, submit);
+      const rawQuestions = Array.isArray(data?.questions) && data.questions.length
+        ? data.questions
+        : [{question:data?.question ?? data?.text ?? '', options:data?.options}];
+      const questions = rawQuestions.map((item, index) => {
+        const options = (Array.isArray(item?.options) ? item.options : []).map(option => {
+          if (typeof option === 'string') return {label:option, description:''};
+          if (!option || typeof option !== 'object') return null;
+          const label = typeof option.label === 'string' ? option.label : '';
+          if (!label) return null;
+          return {label, description:typeof option.description === 'string' ? option.description : ''};
+        }).filter(Boolean);
+        const header = typeof item?.header === 'string' && item.header.trim()
+          ? item.header.trim() : t('questionLabel') + ' ' + (index + 1);
+        return {
+          header,
+          question:typeof item?.question === 'string' ? item.question
+            : (typeof item?.text === 'string' ? item.text : ''),
+          options,
+          multiple:!!item?.multiple
+        };
+      });
+      if (!questions.length) {
+        questions.push({header:t('questionLabel') + ' 1', question:'', options:[], multiple:false});
+      }
+      const states = questions.map(() => ({selected:new Set(), custom:''}));
+      let page = 0;
+      let submitting = false;
+      const flow = create('div', null, 'question-flow');
+      const nav = create('div', null, 'question-nav');
+      const prev = create('button', '‹', 'question-nav-btn');
+      prev.type = 'button';
+      prev.setAttribute('aria-label', t('previousQuestion'));
+      prev.title = t('previousQuestion');
+      const next = create('button', '›', 'question-nav-btn');
+      next.type = 'button';
+      next.setAttribute('aria-label', t('nextQuestion'));
+      next.title = t('nextQuestion');
+      const pageInfo = create('span', '', 'question-page');
+      nav.append(prev, pageInfo, next);
+      if (questions.length <= 1) nav.hidden = true;
+      const card = create('div', null, 'question-card');
+      const headerEl = create('div', null, 'question-header');
+      const textEl = create('div', null, 'question-text');
+      const optionsEl = create('div', null, 'question-options');
+      const customLabel = create('label', null, 'question-custom');
+      const customInput = create('input');
+      customInput.type = 'text';
+      customInput.maxLength = 16384;
+      customInput.autocomplete = 'off';
+      label(customInput, 'customAnswer');
+      customLabel.append(create('span', t('customAnswer')), customInput);
+      card.append(headerEl, textEl, optionsEl, customLabel);
+      const actions = create('div', null, 'question-actions');
+      const submit = create('button', t('submitAnswers'), 'question-submit');
+      submit.type = 'button';
+      actions.append(submit);
+      flow.append(nav, card, actions);
+      body.append(flow);
+      const answerOf = index => {
+        const state = states[index];
+        const custom = state.custom.trim();
+        if (custom) return custom;
+        return Array.from(state.selected).sort((left, right) => left - right)
+          .map(optionIndex => questions[index].options[optionIndex]?.label || '')
+          .filter(Boolean).join(', ');
+      };
+      const allAnswered = () => questions.every((_, index) => !!answerOf(index));
+      let optionButtons = [];
+      const paintOptions = () => {
+        const state = states[page];
+        optionButtons.forEach((btn, index) => {
+          btn.setAttribute('aria-pressed', String(state.selected.has(index)));
+        });
+      };
+      const updateControls = () => {
+        prev.disabled = submitting || page === 0;
+        next.disabled = submitting || page === questions.length - 1;
+        pageInfo.textContent = (page + 1) + ' / ' + questions.length;
+        pageInfo.setAttribute('aria-label',
+          t('questionPage') + ' ' + (page + 1) + ' / ' + questions.length);
+        submit.disabled = submitting || !allAnswered();
+      };
+      const renderPage = () => {
+        const question = questions[page];
+        const state = states[page];
+        headerEl.textContent = question.header;
+        textEl.textContent = question.question;
+        optionsEl.replaceChildren();
+        optionButtons = [];
+        if (!question.options.length) {
+          optionsEl.hidden = true;
+        } else {
+          optionsEl.hidden = false;
+          question.options.forEach((option, index) => {
+            const btn = create('button', null, 'question-option');
+            btn.type = 'button';
+            btn.dataset.index = String(index);
+            btn.setAttribute('aria-pressed', String(state.selected.has(index)));
+            btn.append(create('span', option.label, 'question-option-label'));
+            if (option.description) {
+              btn.append(create('span', option.description, 'question-option-desc'));
+            }
+            btn.onclick = () => {
+              if (submitting) return;
+              if (question.multiple) {
+                if (state.selected.has(index)) state.selected.delete(index);
+                else state.selected.add(index);
+              } else {
+                state.selected.clear();
+                state.selected.add(index);
+              }
+              state.custom = '';
+              customInput.value = '';
+              paintOptions();
+              updateControls();
+            };
+            optionButtons.push(btn);
+            optionsEl.append(btn);
+          });
+        }
+        customInput.value = state.custom;
+        updateControls();
+      };
+      customInput.oninput = () => {
+        const state = states[page];
+        state.custom = customInput.value;
+        if (customInput.value.trim() && state.selected.size) {
+          state.selected.clear();
+          paintOptions();
+        }
+        updateControls();
+      };
+      customInput.onkeydown = event => {
+        if (event.key === 'Enter' && !event.isComposing) {
+          event.preventDefault();
+          if (!submit.disabled) submit.click();
+          else if (!next.disabled) next.click();
+        }
+      };
+      prev.onclick = () => {
+        if (submitting || page === 0) return;
+        page--;
+        renderPage();
+      };
+      next.onclick = () => {
+        if (submitting || page === questions.length - 1) return;
+        page++;
+        renderPage();
+      };
+      submit.onclick = () => {
+        if (busy || submitting || !allAnswered()) return;
+        const answers = questions.map((_, index) => answerOf(index));
+        submitting = true;
+        updateControls();
+        perform(async () => {
+          try {
+            await request(sessionPath() + '/answers', {interactionId:data.interactionId, answers});
+          } catch (error) {
+            submitting = false;
+            updateControls();
+            throw error;
+          }
+        });
+      };
+      renderPage();
     }
     syncInteractionToggle();
   }
@@ -2122,10 +2283,12 @@
         break;
       case 'permission': case 'question': {
         const description = typeof data?.description === 'string' ? data.description.trim() : '';
+        const questionSummary = Array.isArray(data?.questions)
+          ? (data.questions[0]?.question || data.questions[0]?.header || '') : (data?.question || '');
         status = 'waiting_user';
         turn.article.dataset.state = 'waiting';
         summary.textContent = t(status);
-        steps.append(create('div', (type === 'permission' && description) || data.question || data.name));
+        steps.append(create('div', (type === 'permission' && description) || questionSummary || data.name || ''));
         interaction(type, data);
         break;
       }

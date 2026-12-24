@@ -31,6 +31,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+import tools.jackson.databind.json.JsonMapper;
 
 import static io.github.springagentkit.ui.SessionInput.check;
 
@@ -41,7 +42,7 @@ final class SessionController {
 
 	record Details(String title, String agentId, Boolean pinned, Boolean archived, String model,
 			String reasoningLevel) {}
-	record Answer(String interactionId, String answer) {}
+	record Answer(String interactionId, String answer, List<String> answers) {}
 	record Fork(String turnId) {}
 	record Edit(String turnId, String message, String clientMessageId, String mode, String model,
 			List<AgentAttachment> attachments, String reasoningLevel, String skill) {}
@@ -52,6 +53,8 @@ final class SessionController {
 		}
 	}
 	record Archive(String title, String agentId, List<Pair> turns) {}
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
 
 	private final AgentUserProvider users;
 	private final AgentEngine engine;
@@ -187,8 +190,20 @@ final class SessionController {
 
 	@PostMapping(value = "/sessions/{id}/answers", consumes = MediaType.APPLICATION_JSON_VALUE)
 	Map<String, Boolean> answer(HttpServletRequest request, @PathVariable UUID id, @RequestBody Answer answer) {
-		check(answer.answer() != null && !answer.answer().isBlank() && answer.answer().length() <= 16384);
-		runtime.control(owner(request), id.toString(), "answers", answer.interactionId(), answer.answer());
+		check(answer != null && (answer.answer() == null || answer.answers() == null));
+		String value;
+		if (answer.answers() != null) {
+			check(answer.answers().size() >= 1 && answer.answers().size() <= 16);
+			for (String item : answer.answers()) {
+				check(item != null && !item.isBlank() && item.length() <= 16384);
+			}
+			value = JSON.writeValueAsString(answer.answers());
+		}
+		else {
+			check(answer.answer() != null && !answer.answer().isBlank() && answer.answer().length() <= 16384);
+			value = answer.answer();
+		}
+		runtime.control(owner(request), id.toString(), "answers", answer.interactionId(), value);
 		return Map.of("accepted", true);
 	}
 

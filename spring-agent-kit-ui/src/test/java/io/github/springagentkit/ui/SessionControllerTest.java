@@ -70,6 +70,14 @@ class SessionControllerTest {
 						channel.emit("final", Map.of("text", "rich answer " + answer));
 						return;
 					}
+					if (request.message().equals("structured")) {
+						String reply = channel.ask("question", Map.of("questions", List.of(
+								Map.of("header", "First", "question", "First?"),
+								Map.of("header", "Second", "question", "Second?", "multiple", true))));
+						channel.emit("delta", Map.of("text", reply));
+						channel.emit("final", Map.of("text", reply));
+						return;
+					}
 					String reply = request.message().equals("ask") ? channel.ask("question", Map.of("text", "why?"))
 							: request.history().size() + request.message();
 					channel.emit("delta", Map.of("text", reply));
@@ -297,6 +305,38 @@ class SessionControllerTest {
 		Map<String, Object> unchanged = SessionController.remapData(Map.of("parentId", "other-turn"),
 				Map.of("old-turn", "new-turn"));
 		assertThat(unchanged).containsEntry("parentId", "other-turn");
+	}
+
+	@Test
+	void structuredAnswersAreSerializedAndValidated() throws Exception {
+		String path = create();
+		send(path + "/messages", "{\"message\":\"structured\"}", 200);
+		await().untilAsserted(() -> assertThat(send(path, null, 200)).contains("waiting_user"));
+		var waiting = eventsUntil(path, event -> "question".equals(event.get("type").asString()));
+		String interactionId = waiting.get(waiting.size() - 1).get("data").get("interactionId").asString();
+		String idJson = this.json.writeValueAsString(interactionId);
+		send(path + "/answers", "{\"interactionId\":" + idJson + "}", 400);
+		send(path + "/answers", "{\"interactionId\":" + idJson + ",\"answers\":[]}", 400);
+		send(path + "/answers", "{\"interactionId\":" + idJson + ",\"answers\":[null]}", 400);
+		send(path + "/answers", "{\"interactionId\":" + idJson + ",\"answers\":[\"   \"]}", 400);
+		send(path + "/answers", "{\"interactionId\":" + idJson
+				+ ",\"answer\":\"legacy\",\"answers\":[\"structured\"]}", 400);
+		send(path + "/answers", "{\"interactionId\":" + idJson + ",\"answers\":[\""
+				+ "x".repeat(16385) + "\"]}", 400);
+		List<String> tooMany = new ArrayList<>();
+		for (int i = 0; i < 17; i++) {
+			tooMany.add("a" + i);
+		}
+		send(path + "/answers", this.json.writeValueAsString(
+				Map.of("interactionId", interactionId, "answers", tooMany)), 400);
+		String body = this.json.writeValueAsString(
+				Map.of("interactionId", interactionId, "answers", List.of("First answer", "Second answer")));
+		assertThat(send(path + "/answers", body, 200)).contains("\"accepted\":true");
+		await().untilAsserted(() -> {
+			var turns = this.json.readTree(send(path + "/export", null, 200)).get("turns");
+			assertThat(turns.size()).isEqualTo(1);
+			assertThat(turns.get(0).get("result").asString()).isEqualTo("[\"First answer\",\"Second answer\"]");
+		});
 	}
 
 	@Test

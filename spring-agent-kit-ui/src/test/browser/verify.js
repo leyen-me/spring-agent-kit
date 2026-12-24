@@ -422,8 +422,25 @@
   questionToggle.click();
   assert(questionToggle.getAttribute('aria-expanded') === 'true' && !questionBody.hidden,
     'Interaction toggle should expand the panel body');
-  questionBody.querySelector('button').click();
-  await tick();
+  const legacyQuestionNav = questionBody.querySelector('.question-nav');
+  const legacyQuestionOption = questionBody.querySelector('.question-option');
+  const legacyQuestionSubmit = questionBody.querySelector('.question-submit');
+  assert(legacyQuestionNav.hidden,
+    'Single-question interaction should hide pagination controls');
+  assert(legacyQuestionOption && legacyQuestionOption.textContent.includes('Month')
+    && legacyQuestionSubmit.disabled,
+    'Legacy question payload should render an option card and disable submit until answered');
+  legacyQuestionOption.click();
+  assert(legacyQuestionOption.getAttribute('aria-pressed') === 'true'
+    && !legacyQuestionSubmit.disabled,
+    'Selecting a question option should mark it selected and enable submit');
+  legacyQuestionSubmit.click();
+  await until(() => count('/answers') === 1 && !byId('new').disabled,
+    'Legacy question answer submission failed');
+  const legacyAnswerBody = JSON.parse(requests.filter(([url]) => url.endsWith('/answers')).pop()[2]);
+  assert(legacyAnswerBody.interactionId === 'q' && Array.isArray(legacyAnswerBody.answers)
+    && legacyAnswerBody.answers.length === 1 && legacyAnswerBody.answers[0] === 'Month',
+    'Legacy question UI should submit the normalized answers array');
   questionToggle.click();
   connection.emit(3, 'answered', {interactionId:'q'});
   const longPermissionArgs = {range:'May'};
@@ -450,8 +467,7 @@
   permissionToggle.click();
   assert(!permissionBody.hidden, 'Permission panel should expand again');
   permissionBody.querySelector('button').click();
-  await tick();
-  assert(count('/answers') === 2, 'Interaction answers missing');
+  await until(() => count('/answers') === 2, 'Interaction answers missing');
   connection.emit(5, 'answered', {interactionId:'p'});
 
   connection.emit(6, 'usage', {input:10000, output:2300, cacheRead:50, cacheWrite:10});
@@ -1762,6 +1778,133 @@
   byId('new').click();
   assert(queuePanel.hidden && queueItems().length === 0,
     'Switching sessions should reset the queue panel');
+
+  const multiCreateCount = count('/sessions');
+  const multiMessageCount = count('/messages');
+  field.value = '多问题测试';
+  field.dispatchEvent(new Event('input'));
+  enter(false);
+  await until(() => count('/sessions') === multiCreateCount + 1
+    && count('/messages') === multiMessageCount + 1, 'Multi-question session setup failed');
+  await until(() => !field.readOnly && connection && !byId('new').disabled,
+    'Multi-question controls should become idle');
+  connection.emit(1, 'user', {text:'多问题测试', skill:'', attachments:[], model:'offline'}, 'multi-q-turn');
+  connection.emit(2, 'question', {
+    interactionId:'multi-q',
+    questions:[
+      {
+        header:'Framework', question:'Choose frontend stack?', multiple:false, custom:true,
+        options:[
+          {label:'Vue', description:'Progressive framework'},
+          {label:'React', description:'Component library'}
+        ]
+      },
+      {
+        header:'Features', question:'Which extras?', multiple:true, custom:true,
+        options:[
+          {label:'Auth', description:'Login support'},
+          {label:'Billing', description:'Payments'},
+          {label:'Search'}
+        ]
+      },
+      {
+        header:'Notes', question:'Anything else?', multiple:false, custom:true, options:[]
+      }
+    ]
+  }, 'multi-q-turn');
+  const multiPanel = byId('interaction');
+  const multiBody = byId('interaction-body');
+  const multiNav = multiBody.querySelector('.question-nav');
+  const multiPage = multiBody.querySelector('.question-page');
+  const multiNavButtons = multiNav.querySelectorAll('.question-nav-btn');
+  const multiPrev = multiNavButtons[0];
+  const multiNext = multiNavButtons[1];
+  assert(multiPrev.getAttribute('aria-label') && multiNext.getAttribute('aria-label'),
+    'Question pagination buttons should have accessible labels');
+  const multiSubmit = multiBody.querySelector('.question-submit');
+  const multiCustom = multiBody.querySelector('.question-custom input');
+  const multiOptions = () => Array.from(multiBody.querySelectorAll('.question-option'));
+  assert(!multiPanel.hidden && !multiNav.hidden && multiPage.textContent === '1 / 3'
+    && multiPrev.disabled && !multiNext.disabled && multiSubmit.disabled,
+    'Multi-question flow should start on page 1 with bounded paging and disabled submit');
+  assert(multiBody.querySelector('.question-header')?.textContent === 'Framework'
+    && multiBody.querySelector('.question-text')?.textContent === 'Choose frontend stack?'
+    && multiOptions().length === 2
+    && multiOptions()[0].textContent.includes('Vue')
+    && multiOptions()[0].textContent.includes('Progressive framework')
+    && multiOptions()[1].textContent.includes('React')
+    && multiOptions()[1].textContent.includes('Component library'),
+    'Question page should render header, text, and option labels with descriptions');
+  multiOptions()[1].click();
+  assert(multiOptions()[1].getAttribute('aria-pressed') === 'true'
+    && multiOptions()[0].getAttribute('aria-pressed') === 'false',
+    'Single-select question should replace the selected option');
+  multiCustom.value = 'Svelte';
+  multiCustom.dispatchEvent(new Event('input'));
+  assert(multiOptions()[1].getAttribute('aria-pressed') === 'false'
+    && multiOptions()[0].getAttribute('aria-pressed') === 'false'
+    && multiSubmit.disabled,
+    'Typing a custom answer should clear selected options and keep submit disabled until all pages answer');
+  multiOptions()[0].click();
+  assert(multiCustom.value === '' && multiOptions()[0].getAttribute('aria-pressed') === 'true',
+    'Selecting an option should clear the custom answer');
+  multiNext.click();
+  assert(multiPage.textContent === '2 / 3' && !multiPrev.disabled && !multiNext.disabled
+    && multiBody.querySelector('.question-header')?.textContent === 'Features'
+    && multiOptions().length === 3,
+    'Next should navigate to the second question');
+  multiOptions()[0].click();
+  multiOptions()[1].click();
+  assert(multiOptions()[0].getAttribute('aria-pressed') === 'true'
+    && multiOptions()[1].getAttribute('aria-pressed') === 'true'
+    && multiOptions()[2].getAttribute('aria-pressed') === 'false',
+    'Multiple-select question should allow multiple selected options');
+  multiOptions()[0].click();
+  assert(multiOptions()[0].getAttribute('aria-pressed') === 'false'
+    && multiOptions()[1].getAttribute('aria-pressed') === 'true',
+    'Clicking a selected option should toggle it off');
+  multiOptions()[0].click();
+  multiCustom.value = 'Custom extras';
+  multiCustom.dispatchEvent(new Event('input'));
+  assert(multiOptions().every(option => option.getAttribute('aria-pressed') === 'false'),
+    'Typing custom text should clear all multiple selections');
+  multiOptions()[0].click();
+  multiOptions()[1].click();
+  assert(multiCustom.value === '', 'Selecting options should clear the custom text again');
+  multiPrev.click();
+  assert(multiPage.textContent === '1 / 3'
+    && multiOptions()[0].getAttribute('aria-pressed') === 'true',
+    'Previous should preserve the first question selection');
+  multiNext.click();
+  multiNext.click();
+  assert(multiPage.textContent === '3 / 3' && multiNext.disabled && !multiPrev.disabled
+    && multiBody.querySelector('.question-header')?.textContent === 'Notes'
+    && multiBody.querySelector('.question-options').hidden
+    && multiSubmit.disabled,
+    'Last question should disable next and keep submit disabled until answered');
+  multiCustom.value = '  Please be quick  ';
+  multiCustom.dispatchEvent(new Event('input'));
+  assert(!multiSubmit.disabled, 'Submit should enable once every question has an answer');
+  const multiAnswersBefore = count('/answers');
+  multiSubmit.click();
+  await until(() => count('/answers') === multiAnswersBefore + 1,
+    'Multi-question submit should POST answers');
+  const multiAnswerBody = JSON.parse(requests.filter(([url]) => url.endsWith('/answers')).pop()[2]);
+  assert(multiAnswerBody.interactionId === 'multi-q'
+    && JSON.stringify(multiAnswerBody.answers)
+      === JSON.stringify(['Vue', 'Auth, Billing', 'Please be quick']),
+    'Multi-question submit should send answers in question order');
+  assert(multiSubmit.disabled, 'Submit should disable while submitting');
+  multiSubmit.click();
+  await tick();
+  assert(count('/answers') === multiAnswersBefore + 1,
+    'Repeated question submit clicks should be ignored');
+  connection.emit(3, 'answered', {interactionId:'multi-q'}, 'multi-q-turn');
+  assert(multiPanel.hidden, 'Answered event should hide the question panel');
+  connection.emit(4, 'final', {text:'全部完成'}, 'multi-q-turn');
+  connection.emit(5, 'done', {text:'全部完成'}, 'multi-q-turn');
+  await until(() => !byId('new').disabled && !byId('sak-send').classList.contains('stop'),
+    'Multi-question turn should finish cleanly');
   assert(!document.body.dataset.error, 'Console errors');
   document.body.dataset.test = 'passed';
 })().catch(failure);

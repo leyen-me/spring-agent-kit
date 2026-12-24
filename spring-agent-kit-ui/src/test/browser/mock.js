@@ -56,6 +56,7 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     return Response.json(sessionListCalls === 1 ? [] : sessionStates.map(item => ({...item})));
   }
   if (url.endsWith('/sessions') && method === 'POST') {
+    replayBySession.clear();
     Object.assign(sessionState, {
       title:input.title || sessionState.title,
       agentId:input.agentId || sessionState.agentId,

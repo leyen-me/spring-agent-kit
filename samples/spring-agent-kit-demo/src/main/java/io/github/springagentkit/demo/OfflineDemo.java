@@ -37,8 +37,14 @@ class OfflineDemo {
 				String response = "**Offline** · " + request.message();
 				if (request.message().equals("/demo")) {
 					channel.emit("plan", Map.of("text", "Prepare a sample report"));
-					String period = channel.ask("question", Map.of("question", "Report period?",
-							"options", List.of("Week", "Month")));
+					String period = channel.ask("question", Map.of("questions", List.of(Map.of(
+							"header", "Report period",
+							"question", "Report period?",
+							"multiple", false,
+							"custom", true,
+							"options", List.of(
+									Map.of("label", "Week", "description", "Weekly report"),
+									Map.of("label", "Month", "description", "Monthly report"))))));
 					String description = "Generate the sample report";
 					String approval = channel.ask("permission", Map.of("name", "simulateReport",
 							"description", description, "arguments", Map.of("period", period)));

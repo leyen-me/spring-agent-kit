@@ -169,10 +169,33 @@ textarea::placeholder { color:var(--muted) }
 #interaction .panel-body pre { margin:8px 0; padding:9px 12px; font-size:12px; border:1px solid var(--line); background:var(--subtle) }
 #interaction .permission-description { margin:6px 0 2px; color:var(--ink); font-weight:550 }
 #interaction .permission-tool { margin:2px 0; color:var(--muted); font:12px/1.6 var(--mono) }
-#interaction .panel-body button { display:inline-flex; margin:6px 6px 0 0; padding:6px 14px; border:1px solid var(--line); font-weight:550 }
+#interaction[data-type=permission] .panel-body button { display:inline-flex; margin:6px 6px 0 0; padding:6px 14px; border:1px solid var(--line); font-weight:550 }
 #interaction[data-type=permission] .panel-body button:first-of-type { border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
-#interaction .panel-body button:hover:not(:disabled) { border-color:var(--accent-ink) }
-#interaction .panel-body input { min-width:min(280px,100%); margin:6px 6px 0 0; padding:6px 11px; border:1px solid var(--line); border-radius:9px; background:var(--bg) }
+#interaction[data-type=permission] .panel-body button:hover:not(:disabled) { border-color:var(--accent-ink) }
+#interaction[data-type=permission] .panel-body input { min-width:min(280px,100%); margin:6px 6px 0 0; padding:6px 11px; border:1px solid var(--line); border-radius:9px; background:var(--bg) }
+.question-flow { display:flex; flex-direction:column; gap:10px; min-width:0 }
+.question-nav { display:flex; align-items:center; gap:8px; min-width:0 }
+.question-page { color:var(--muted); font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap }
+.question-nav-btn { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--muted); font-size:16px; line-height:1 }
+.question-nav-btn:hover:not(:disabled) { border-color:var(--accent-ink); color:var(--ink) }
+.question-card { display:flex; flex-direction:column; gap:7px; min-width:0 }
+.question-header { color:var(--muted); font-size:12px; font-weight:650; letter-spacing:.02em; overflow-wrap:anywhere }
+.question-text { color:var(--ink); font-size:14px; font-weight:600; line-height:1.5; white-space:pre-wrap; overflow-wrap:anywhere }
+.question-options { display:flex; flex-direction:column; gap:6px; min-width:0 }
+.question-option { display:flex; flex-direction:column; align-items:flex-start; gap:2px; width:100%; margin:0; padding:8px 10px; border:1px solid var(--line); border-radius:10px; background:var(--surface); color:var(--ink); text-align:left; white-space:normal; cursor:pointer }
+.question-option:hover:not(:disabled) { border-color:var(--accent-ink); background:var(--hover) }
+.question-option[aria-pressed=true] { border-color:var(--accent-ink); background:var(--tint); color:var(--ink); box-shadow:var(--ring) }
+.question-option-label { font-size:13px; font-weight:600; overflow-wrap:anywhere }
+.question-option-desc { color:var(--muted); font-size:12px; line-height:1.45; overflow-wrap:anywhere }
+.question-custom { display:flex; flex-direction:column; align-items:stretch; gap:4px; min-height:0; margin:0; padding:0; border:0; color:var(--muted); font-size:12px; font-weight:600 }
+.question-custom input { width:100%; min-width:0; margin:0; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:var(--bg); color:var(--ink); font-size:13px; outline:none; transition:border-color .15s ease,box-shadow .15s ease }
+.question-custom input:focus { border-color:var(--accent-ink); box-shadow:var(--ring); outline:none }
+.question-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.question-actions button { display:inline-flex; align-items:center; justify-content:center; margin:0; padding:6px 12px; border:1px solid var(--line); border-radius:9px; font-size:13px; font-weight:550 }
+.question-actions button:hover:not(:disabled) { border-color:var(--accent-ink) }
+.question-actions .question-submit { margin-left:auto; border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
+.question-actions .question-submit:hover:not(:disabled) { background:var(--accent-fill); filter:brightness(1.08) }
+.question-actions button:disabled,.question-nav-btn:disabled { opacity:.5; cursor:default }
 #queue-list { display:flex; flex-direction:column; gap:8px }
 .queue-item { display:flex; flex-direction:column; gap:6px; padding:9px 10px; border:1px solid var(--line); border-radius:10px; background:var(--subtle) }
 .queue-item-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px; min-width:0 }

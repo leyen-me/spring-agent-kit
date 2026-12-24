@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
@@ -13,7 +14,7 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 import org.springframework.ai.tool.method.MethodToolCallbackProvider;
 
-final class AgentActions {
+public final class AgentActions {
 
 	private final AgentChannel channel;
 
@@ -37,13 +38,63 @@ final class AgentActions {
 		return Arrays.asList(MethodToolCallbackProvider.builder().toolObjects(actions.toArray()).build().getToolCallbacks());
 	}
 
-	@Tool(description = "Ask the user a question and wait for a reply. Provide options when appropriate.")
-	public String ask_question(String question, @ToolParam(required = false) List<String> options) {
-		if (question == null || question.isBlank() || question.length() > 4000
-				|| options != null && (options.size() > 16 || options.stream().anyMatch(s -> s == null || s.length() > 512))) {
-			throw new IllegalArgumentException("Invalid question");
+	public record Question(
+			@ToolParam(description = "Optional short header label (max 120 characters).", required = false) String header,
+			@ToolParam(description = "Question text to show the user (required, max 4000 characters).") String question,
+			@ToolParam(description = "Selectable options (max 16); may be empty for free-text-only questions.",
+					required = false) List<Option> options,
+			@ToolParam(description = "Allow selecting multiple options (default false).", required = false) Boolean multiple) {
+	}
+
+	public record Option(
+			@ToolParam(description = "Required option label (max 512 characters).") String label,
+			@ToolParam(description = "Optional option description (max 2000 characters).", required = false) String description) {
+	}
+
+	@Tool(description = "Ask the user one or more structured questions and wait for replies. Provide 1-8 questions; each has an optional short header, required question text, optional selectable options with label and description (up to 16), and an optional multiple-selection flag. The frontend collects answers in question order and returns a JSON array of answer strings such as [\"answer 1\",\"answer 2\"]; legacy clients may return a single answer string as-is.")
+	public String ask_question(
+			@ToolParam(description = "One to eight questions to ask, in display order.") List<Question> questions) {
+		if (questions == null || questions.isEmpty() || questions.size() > 8) {
+			throw new IllegalArgumentException("Invalid questions");
 		}
-		return this.channel.ask("question", Map.of("question", question, "options", options == null ? List.of() : options));
+		List<Map<String, Object>> normalized = new ArrayList<>();
+		for (Question question : questions) {
+			if (question == null) {
+				throw new IllegalArgumentException("Invalid question");
+			}
+			String header = question.header() == null ? "" : question.header();
+			String text = question.question();
+			if (header.length() > 120 || text == null || text.isBlank() || text.length() > 4000) {
+				throw new IllegalArgumentException("Invalid question");
+			}
+			List<Option> options = question.options() == null ? List.of() : question.options();
+			if (options.size() > 16) {
+				throw new IllegalArgumentException("Too many options");
+			}
+			List<Map<String, String>> mapped = new ArrayList<>();
+			for (Option option : options) {
+				if (option == null) {
+					throw new IllegalArgumentException("Invalid option");
+				}
+				String label = option.label();
+				String description = option.description() == null ? "" : option.description();
+				if (label == null || label.isBlank() || label.length() > 512 || description.length() > 2000) {
+					throw new IllegalArgumentException("Invalid option");
+				}
+				Map<String, String> item = new LinkedHashMap<>();
+				item.put("label", label);
+				item.put("description", description);
+				mapped.add(item);
+			}
+			Map<String, Object> item = new LinkedHashMap<>();
+			item.put("header", header);
+			item.put("question", text);
+			item.put("options", List.copyOf(mapped));
+			item.put("multiple", Boolean.TRUE.equals(question.multiple()));
+			item.put("custom", true);
+			normalized.add(item);
+		}
+		return this.channel.ask("question", Map.of("questions", List.copyOf(normalized)));
 	}
 
 	@Tool(description = "Show or update the user-visible plan as a Markdown checklist with task statuses.")

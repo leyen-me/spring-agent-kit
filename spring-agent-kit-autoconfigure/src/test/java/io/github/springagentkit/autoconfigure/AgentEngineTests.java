@@ -403,13 +403,90 @@ class AgentEngineTests {
 	void builtInInteractionsAndDelegate() {
 		configured().withPropertyValues("spring-agent-kit.agents[0].delegates[0]=other").run(context -> {
 			this.model.call("todo_write", "{\"text\":\"- [ ] review\"}");
-			this.model.call("ask_question", "{\"question\":\"What?\"}");
+			this.model.call("ask_question", """
+					{"questions":[{"header":"Choice","question":"What?","multiple":true,
+					"options":[{"label":"A","description":"first"},{"label":"B"}]}]}
+					""");
 			this.model.call("spawn_agent", "{\"agentId\":\"other\",\"task\":\"review\"}");
 			context.getBean(AgentEngine.class).run(request(), this.channel);
 			assertThat(this.channel.events).containsSubsequence("plan", "question", "final");
+			assertThat(this.channel.interactions).hasSize(1);
+			@SuppressWarnings("unchecked")
+			var questions = (List<Map<String, Object>>) this.channel.interactions.get(0).get("questions");
+			assertThat(questions).hasSize(1);
+			assertThat(questions.get(0)).containsEntry("header", "Choice").containsEntry("question", "What?")
+				.containsEntry("multiple", true).containsEntry("custom", true);
+			@SuppressWarnings("unchecked")
+			var options = (List<Map<String, String>>) questions.get(0).get("options");
+			assertThat(options).containsExactly(Map.of("label", "A", "description", "first"),
+					Map.of("label", "B", "description", ""));
 			assertThat(this.model.prompts.get(3).getUserMessage().getText()).isEqualTo("review");
 			assertThat(this.model.names(3)).doesNotContain("spawn_agent", "order");
 		});
+	}
+
+	@Test
+	void askQuestionExposesStructuredSchemaAndValidatesInput() throws Exception {
+		configured().run(context -> {
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			var callbacks = ((ToolCallingChatOptions) this.model.prompts.get(0).getOptions()).getToolCallbacks();
+			var question = callback(callbacks, "ask_question");
+			String schemaText = question.getToolDefinition().inputSchema();
+			var schema = JSON.readTree(schemaText);
+			assertDescriptionProperty(schema);
+			assertThat(question.getToolDefinition().description())
+				.contains("JSON array", "legacy");
+			assertThat(schema.get("properties").get("questions").get("type").asString()).isEqualTo("array");
+			assertThat(schemaText).contains("\"questions\"", "\"header\"", "\"question\"", "\"options\"",
+					"\"label\"", "\"description\"", "\"multiple\"");
+		});
+		List<String> invalid = new ArrayList<>();
+		invalid.add("{\"questions\":[]}");
+		invalid.add("{}");
+		invalid.add("{\"questions\":[{\"question\":\"   \"}]}");
+		invalid.add("{\"questions\":[{\"question\":\"Q\",\"options\":[{\"label\":\" \"}]}]}");
+		List<Map<String, Object>> nine = new ArrayList<>();
+		for (int i = 0; i < 9; i++) {
+			nine.add(Map.of("question", "Q" + i));
+		}
+		invalid.add(JSON.writeValueAsString(Map.of("questions", nine)));
+		List<Map<String, Object>> manyOptions = new ArrayList<>();
+		for (int i = 0; i < 17; i++) {
+			manyOptions.add(Map.of("label", "O" + i));
+		}
+		invalid.add(JSON.writeValueAsString(Map.of("questions",
+				List.of(Map.of("question", "Q", "options", manyOptions)))));
+		for (String arguments : invalid) {
+			this.model.calls.clear();
+			this.model.prompts.clear();
+			this.channel.toolEvents.clear();
+			this.channel.interactions.clear();
+			this.channel.events.clear();
+			this.model.call("ask_question", arguments);
+			configured().run(context -> context.getBean(AgentEngine.class).run(request(), this.channel));
+			assertThat(this.channel.events).doesNotContain("question");
+			assertThat(this.channel.toolEvents).anySatisfy(event -> assertThat(event)
+				.containsEntry("name", "ask_question").containsEntry("status", "failed")
+				.containsEntry("result", "Tool failed. Do not retry."));
+		}
+		this.model.calls.clear();
+		this.model.prompts.clear();
+		this.channel.toolEvents.clear();
+		this.channel.interactions.clear();
+		this.channel.events.clear();
+		this.channel.interactionAnswer = "[\"First\",\"Second\"]";
+		this.model.call("ask_question",
+				"{\"questions\":[{\"question\":\"Q1\"},{\"header\":\"H2\",\"question\":\"Q2\",\"options\":[]}]}");
+		configured().run(context -> {
+			context.getBean(AgentEngine.class).run(request(), this.channel);
+			assertThat(this.channel.toolEvents).anySatisfy(event -> assertThat(event)
+				.containsEntry("name", "ask_question").containsEntry("status", "succeeded")
+				.containsEntry("result", "[\"First\",\"Second\"]"));
+			var messages = this.model.prompts.get(1).getInstructions();
+			assertThat(messages.get(messages.size() - 1)).isInstanceOfSatisfying(ToolResponseMessage.class,
+					result -> assertThat(result.getResponses().get(0).responseData()).isEqualTo("[\"First\",\"Second\"]"));
+		});
+		this.channel.interactionAnswer = null;
 	}
 
 	@Test
@@ -763,6 +840,7 @@ class AgentEngineTests {
 		final List<Map<String, Object>> interactions = new ArrayList<>();
 		boolean allow = true;
 		String answer;
+		String interactionAnswer;
 		String reasoning = "";
 
 		@Override
@@ -783,6 +861,9 @@ class AgentEngineTests {
 		public String ask(String type, Map<String, Object> data) {
 			this.events.add(type);
 			this.interactions.add(data);
+			if ("question".equals(type) && this.interactionAnswer != null) {
+				return this.interactionAnswer;
+			}
 			return this.allow ? "allow" : "deny";
 		}
 

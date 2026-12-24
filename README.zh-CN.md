@@ -230,7 +230,7 @@ AgentService agentService(MyDeps deps) {
 | POST | `/sessions/{id}/edit` | 原地编辑轮次：传 `turnId` 以及与 `/messages` 相同的字段（`message`、新的 `clientMessageId`、`mode`、`model`、`reasoningLevel`、`skill`、`attachments`）；删除目标轮次及其之后的全部轮次与事件并保留更早历史，会话运行中或存在排队/运行中轮次时返回 409 |
 | DELETE | `/sessions/{id}/queued/{turnId}` | 移除尚未执行的排队轮次；不存在返回 404，正在运行、已插话或非排队状态返回 409；同时为该 `turnId` 发出 `cancelled` 事件 |
 | GET | `/sessions/{id}/events` | SSE，通过 `Last-Event-ID` 或 `after` 续传 |
-| POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题，`answer` 为字符串 |
+| POST | `/sessions/{id}/answers` | 回答 `interactionId` 对应的问题；支持旧版 `answer` 字符串或结构化 `answers` 数组（1–16 个非空字符串，每个不超过 16384 字符） |
 | POST | `/sessions/{id}/cancel`、`/retry` | 在指定会话执行操作 |
 | POST | `/sessions/{id}/fork` | 指定 `turnId` 创建分支 |
 | GET / POST | `/sessions/{id}/export`、`/sessions/import` | 导出和导入 JSON |
@@ -240,6 +240,8 @@ AgentService agentService(MyDeps deps) {
 创建会话时 `model` 必须属于该 Agent 的可选模型；Agent 没有可选模型时留空并使用 `defaultModel`。显式传入的 `reasoningLevel` 必须属于生效模型支持的等级，并保存为当前用户偏好；省略或留空时沿用用户偏好（模型不支持则回退 `none`）。`PATCH /sessions/{id}` 修改 `reasoningLevel` 时会校验并更新用户偏好。发送消息时生效模型按请求 `model`、会话已保存模型、Agent 默认模型的顺序解析，显式传入的 `reasoningLevel` 会更新会话与用户偏好，否则使用会话当前等级。消息可显式指定 `skill`，必须是该 Agent 已启用 Skill 名称之一（未知时返回 400），当前用户消息会附加该 Skill 的完整 `SKILL.md` 正文及明确标记，模型应直接遵循其指令，仅在需要参考文件或模板时再调用 `load_skill`；此时 `message` 可以为空，否则仍要求非空。前端输入 `/` 可打开 Skill 选择菜单。图片附件（`image/png`、`image/jpeg`、`image/webp`）要求生效模型的 `vision=true`，否则返回 400。
 
 `queued` 事件包含 `text`、`skill`、`mode`、`model`、`reasoningLevel` 与 `attachments`，供客户端展示待处理轮次及恢复编辑。`DELETE /sessions/{id}/queued/{turnId}` 会原子地删除仍处于 `queued` 状态的轮次，并为该 `turnId` 追加 `cancelled` 事件；正在运行的任务不受影响，下一个排队轮次会正常调度。运行中、已插话、已完成或其他非排队轮次返回 409，轮次或会话不存在返回 404。前端在可折叠队列面板中展示待处理项，并在收到对应的 `cancelled`、`user` 或 `steered` 事件时移除。
+
+内置 `ask_question` 工具接受 `questions`：1–8 个结构化问题，每个包含可选 `header`（不超过 120 字符）、必填 `question` 文本（不超过 4000 字符）、可选 `options`（不超过 16 项，每项包含必填 `label` 和可选 `description`）以及可选 `multiple`（默认 `false`）。工具会发出 `question` 交互事件，其中 `questions` 规范化为 `{header, question, options: [{label, description}], multiple, custom: true}`。内置界面一次展示一道题，支持上一题/下一题分页、单选/多选选项卡以及自定义输入；所有问题都作答前提交按钮保持禁用。结构化提交使用 `{"interactionId":"...","answers":["...", "..."]}`，后端按问题顺序将数组序列化为 JSON 数组字符串并返回给工具。旧版 `question` 负载（`{question, options:[string]}`）仍会作为单题渲染，旧客户端仍可继续发送单个 `answer` 字符串并原样返回。
 
 每个 SSE 事件包含会话内递增的 `id`、`type`、`turnId` 和 `data`。消息事件沿用 `delta`、`final`、`usage` 等类型；模型返回推理内容时还会发送 `reasoning` 事件，`data` 为 `{"text": "..."}`，仅主流程输出。每个暴露给模型的工具 Schema 都会包含必填的 `__description` 参数；若工具已自行定义该保留属性，则保持 Schema 不变且不生成展示用描述。系统提示要求模型每次调用都提供一句用户语言简述，框架会在策略检查、权限确认和实际执行前移除注入的 `__description`。业务参数中的 `description` 不受影响，会原样传递给工具。`tool` 事件 `data` 包含 `id`、`name`、`status`、`arguments`（不含注入 `__description` 的清理后 JSON 参数字符串），并在存在时包含 `description`；`permission` 交互也会在存在时包含 `description`。内置聊天界面会显示 `description` 而非原始工具名，缺失时回退显示工具名。终态 `succeeded`、`failed`、`denied`、`timeout` 还包含 `result`（返回给模型的输出或失败说明）。先订阅事件再提交消息也可以。连接关闭后任务仍会运行。重连时只读取指定序号之后的记录。收到 `question` 或 `permission` 时，在 `answers` 请求中传回 `data.interactionId`。授权使用 `allow` 或 `deny`。客户端重发同一条消息时复用原来的 `clientMessageId`。
 
@@ -298,7 +300,7 @@ spring-agent-kit:
 
 ### 扩展能力
 
-- 默认工具包括 `ask_question`、`todo_write` 和 `current_time`。配置 `delegates` 后可通过 `spawn_agent` 分派独立任务。后台任务随本轮结束，可通过 `task_status`、`task_wait` 和 `task_cancel` 管理。
+- 默认工具包括 `ask_question`（支持结构化多问题输入、可选标题、带描述的选项、多选和自定义回答，并按顺序返回 JSON 数组答案）、`todo_write` 和 `current_time`。配置 `delegates` 后可通过 `spawn_agent` 分派独立任务。后台任务随本轮结束，可通过 `task_status`、`task_wait` 和 `task_cancel` 管理。
 - 将指令放到 `src/main/resources/skills/sales-analysis/SKILL.md`，在 Agent 上设置 `skills: [sales-analysis]`。也可设置 `spring-agent-kit.skills-directory` 指向受信任的外部根目录。按目录名选择，`load_skill` 按需读取正文和 `references/`、`templates/` 下的 `.md`/`.txt` 参考文件，不执行脚本。Demo 已自带 `demo-guide` 与 `demo-writer` Skill 作为可运行示例。
 - MCP 连接由宿主的 Spring AI 客户端配置。将客户端提供的 `ToolCallbackProvider` 注册为 Bean，再把允许使用的回调名称加入 `tools`。Demo 已在单一 `application.yml` 中默认启用基于 `spring-ai-starter-mcp-client` 和 MCP Java SDK 的纯 Java stdio 示例（服务端工具 `demo_add` 与异步任务工具 `demo_submit_task`、`demo_task_status`、`demo_task_result`、`demo_task_cancel`、`demo_wait_task` 经 `McpToolNamePrefixGenerator` 暴露为 `mcp_...`，由同一 Demo jar 通过 `PropertiesLauncher` 启动）；自定义 MCP 服务同样需要把带前缀后的工具名显式加入 `tools`，并按需配置 `permissions`。
 - 宿主提供可唯一确定的 Spring AI `VectorStore` 后，将 `knowledge_search` 加入 `tools`。默认按文档元数据 `userId` 过滤，只有公开共享语料才应开启 `spring-agent-kit.shared-knowledge=true`。多租户应用需确保用户标识包含租户范围。
