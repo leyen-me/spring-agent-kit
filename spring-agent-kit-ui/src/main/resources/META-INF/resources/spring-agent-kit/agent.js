@@ -1178,6 +1178,8 @@
   }
   const baseFormats = {md:'text/markdown',txt:'text/plain',csv:'text/csv',json:'application/json'};
   const imageFormats = {jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',png:'image/png'};
+  const clipboardImageTypes = Object.fromEntries(
+    ['png','jpg','webp'].map(ext => [imageFormats[ext], ext]));
   const pdfEnabled = app.dataset.pdf === 'true';
   if (pdfEnabled) labels.files = labels.files.map(value => value + ' / PDF');
   const extension = name => {
@@ -1890,22 +1892,71 @@
     }));
     controls();
   }
-  el('attach').onclick = () => el('upload').click();
-  el('upload').onchange = event => {
-    const selected = Array.from(event.target.files || []);
-    event.target.value = '';
-    if (!selected.length) return;
+  function addFiles(selected) {
+    if (!selected.length) return false;
     if (!currentMetadata().vision && selected.some(file => Object.hasOwn(imageFormats, extension(file.name)))) {
       notice(t('visionUnsupported'), true);
-      return;
+      return false;
     }
     const next = files.concat(selected);
     const allowed = formats();
     if (next.length > 4 || next.some(file => !file.size || !Object.hasOwn(allowed, extension(file.name)))
-      || next.reduce((sum,file) => sum + file.size,0) > 5 * 1024 * 1024) return notice(t('files'), true);
+      || next.reduce((sum,file) => sum + file.size,0) > 5 * 1024 * 1024) {
+      notice(t('files'), true);
+      return false;
+    }
     notice();
     files = next;
     renderFiles();
+    return true;
+  }
+  function clipboardImages(clipboard) {
+    if (!clipboard) return [];
+    const images = [];
+    const seen = new Set();
+    const add = (file, type) => {
+      const mimeType = String(type || file?.type || '').toLowerCase();
+      if (!file || !Object.hasOwn(clipboardImageTypes, mimeType)) return;
+      const key = [file.name || '', file.size, file.lastModified || 0, mimeType].join('\0');
+      if (seen.has(key)) return;
+      seen.add(key);
+      images.push({file, mimeType});
+    };
+    for (const item of Array.from(clipboard.items || [])) {
+      if (item?.kind !== 'file') continue;
+      add(item.getAsFile?.(), item.type);
+    }
+    if (!images.length) {
+      for (const file of Array.from(clipboard.files || [])) add(file, file?.type);
+    }
+    return images;
+  }
+  let pastedImages = 0;
+  input.addEventListener('paste', event => {
+    if (busy) return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const images = clipboardImages(clipboard);
+    if (!images.length) return;
+    let text = '';
+    try {
+      text = clipboard.getData?.('text/plain') || clipboard.getData?.('text') || '';
+    } catch {
+      text = '';
+    }
+    if (typeof text === 'string' && text.length) return;
+    event.preventDefault();
+    addFiles(images.map(({file, mimeType}) => {
+      pastedImages++;
+      return new File([file], 'pasted-image-' + pastedImages + '.' + clipboardImageTypes[mimeType],
+        {type:mimeType, lastModified:Date.now()});
+    }));
+  });
+  el('attach').onclick = () => el('upload').click();
+  el('upload').onchange = event => {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = '';
+    addFiles(selected);
   };
 
   let pending;

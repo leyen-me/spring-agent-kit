@@ -29,6 +29,13 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
         fallback:{id:'fallback', reasoningLevels:['none','low'], contextLength:128000, outputLength:32000, vision:false},
         offline:{id:'offline', reasoningLevels:['none','low','high'], contextLength:256000, outputLength:32000, vision:false}
       }
+    },
+    {
+      id:'vision', name:'Vision', models:['vision'], defaultModel:'vision',
+      modelMetadata:{
+        vision:{id:'vision', reasoningLevels:['none'], contextLength:128000, outputLength:32000, vision:true}
+      },
+      skills:[]
     }
   ]);
   if (url.endsWith('/preferences')) return Response.json({reasoningLevel:'high'});

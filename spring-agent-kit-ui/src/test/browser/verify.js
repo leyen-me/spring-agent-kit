@@ -685,6 +685,81 @@
   assert(document.querySelector('main').classList.contains('empty'), 'New chat should enter empty state');
   assert(location.pathname === '/agent' && location.hash === '', 'New chat should return to the base path');
 
+  const pixelPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  const pngBytes = Uint8Array.from(atob(pixelPng), char => char.charCodeAt(0));
+  const pngFile = (name = 'image.png', bytes = pngBytes, type = 'image/png') => new File([bytes], name, {type});
+  const paste = ({items = [], files = [], text = ''} = {}) => {
+    const event = new Event('paste', {bubbles:true, cancelable:true});
+    event.clipboardData = {
+      items,
+      files,
+      getData: type => (type === 'text/plain' || type === 'text') ? text : ''
+    };
+    field.dispatchEvent(event);
+    return event;
+  };
+  const imageItem = (file, type = file.type) => ({kind:'file', type, getAsFile:() => file});
+  const filesNoticeShown = () => byId('status').classList.contains('error')
+    && /最多 4 个文件|Up to 4 files/.test(byId('status').textContent);
+  const visionNoticeShown = () => byId('status').classList.contains('error')
+    && /不支持图片附件|does not support image attachments/i.test(byId('status').textContent);
+
+  const nonVisionEvent = paste({items:[imageItem(pngFile())], files:[pngFile()]});
+  assert(nonVisionEvent.defaultPrevented, 'Non-vision image paste should be intercepted');
+  assert(byId('files').children.length === 0 && visionNoticeShown(),
+    'Non-vision image paste should show visionUnsupported and not attach');
+  const textEvent = paste({text:'hello'});
+  assert(!textEvent.defaultPrevented && byId('files').children.length === 0,
+    'Normal text paste must not be intercepted');
+  const mixedEvent = paste({items:[imageItem(pngFile())], files:[pngFile()], text:'hello'});
+  assert(!mixedEvent.defaultPrevented && byId('files').children.length === 0,
+    'Image clipboard with plain text must not intercept text paste');
+
+  byId('agents').value = 'vision';
+  byId('agents').dispatchEvent(new Event('change'));
+  await tick();
+  assert(byId('upload').accept.includes('.png'), 'Vision model should accept images');
+  paste({items:Array.from({length:5}, (_, i) => imageItem(pngFile('clip' + i + '.png'))) });
+  assert(byId('files').children.length === 0 && filesNoticeShown(),
+    'Pasting more than four images should show files notice and not attach');
+  paste({items:[imageItem(pngFile('empty.png', new Uint8Array(0)))]});
+  assert(byId('files').children.length === 0 && filesNoticeShown(),
+    'Pasting an empty image should show files notice and not attach');
+  const firstPaste = paste({items:[imageItem(pngFile())], files:[pngFile()]});
+  assert(firstPaste.defaultPrevented && byId('files').children.length === 1,
+    'Pasted PNG should be attached as a chip');
+  const firstChip = byId('files').children[0].textContent;
+  const secondPaste = paste({items:[imageItem(pngFile())]});
+  assert(secondPaste.defaultPrevented && byId('files').children.length === 2,
+    'Second pasted PNG should also attach');
+  const chipNames = Array.from(byId('files').children, node => node.textContent);
+  assert(chipNames.every(name => /^pasted-image-\d+\.png$/.test(name))
+    && chipNames[0] !== chipNames[1], 'Pasted image chips should have unique safe PNG names');
+  assert(firstChip === chipNames[0] && !byId('status').textContent, 'Successful paste should clear notice');
+  byId('files').children[0].click();
+  assert(byId('files').children.length === 1
+    && byId('files').children[0].textContent === chipNames[1], 'Pasted image chip should be removable');
+  field.value = '看看这张图';
+  field.dispatchEvent(new Event('input'));
+  const pasteCreateCount = count('/sessions');
+  const pasteMessageCount = count('/messages');
+  enter(false);
+  await until(() => count('/sessions') === pasteCreateCount + 1
+    && count('/messages') === pasteMessageCount + 1, 'Pasted image message submission failed');
+  const pasteMessage = JSON.parse(requests.filter(([url]) => url.endsWith('/messages')).pop()[2]);
+  assert(pasteMessage.attachments.length === 1
+    && pasteMessage.attachments[0].name === chipNames[1]
+    && pasteMessage.attachments[0].mimeType === 'image/png'
+    && pasteMessage.attachments[0].data === pixelPng,
+    'Pasted image payload should include base64 PNG attachment');
+  assert(byId('files').children.length === 0, 'Sent pasted attachment should clear chips');
+  byId('new').click();
+  await tick();
+  byId('agents').value = 'demo';
+  byId('agents').dispatchEvent(new Event('change'));
+  await tick();
+  assert(!byId('upload').accept.includes('.png'), 'Switching back to non-vision model should hide image support');
+
   if (mobile) byId('show-nav').click();
   const sidebarSection = document.querySelector('aside section');
   const sessionsList = byId('sessions');
