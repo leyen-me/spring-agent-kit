@@ -294,6 +294,10 @@ main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600;
 .sak-select-option svg { width:15px; height:15px; color:var(--accent-ink) }
 .sak-select-option.active { background:var(--hover) }
 .sak-select-option[aria-selected=true] { color:var(--accent-ink); font-weight:600 }
+#session-menu { position:fixed; z-index:9500; min-width:180px; max-width:min(280px,calc(100vw - 16px)); max-height:calc(100dvh - 16px); overflow:auto; padding:6px; background:var(--surface); color:var(--ink); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow-lg) }
+#session-menu [role=menuitem] { display:flex; width:100%; justify-content:flex-start; padding:8px 10px; border-radius:8px; text-align:left; font-size:13px; white-space:nowrap }
+#session-menu [role=menuitem]:hover:not(:disabled),#session-menu [role=menuitem]:focus-visible { background:var(--hover) }
+#session-menu [role=menuitem]:focus-visible { outline-offset:-2px }
 html:has(.sak-dialog-backdrop:not([hidden])),body:has(.sak-dialog-backdrop:not([hidden])) { overflow:hidden }
 .sak-dialog-backdrop { position:fixed; inset:0; z-index:9000; display:flex; align-items:center; justify-content:center; padding:12px; background:var(--backdrop); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px) }
 .sak-dialog { width:min(400px,94%); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; padding:16px 18px 18px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-lg) }
@@ -376,7 +380,7 @@ article[data-state=running] .timeline>.content-block:last-child>:is(ul,ol):last-
   main:not(.empty) #composer { animation:settle .28s var(--ease) }
   .empty #welcome,.empty #suggestions { animation:rise .4s var(--ease) both }
   .user,.tool-row,.reasoning-block,.content-block,#interaction,.message-actions>span.error { animation:rise .26s var(--ease) both }
-  #slash-menu,.sak-select-list,.sak-dialog,#bottom { animation:rise .18s var(--ease) }
+  #slash-menu,.sak-select-list,#session-menu,.sak-dialog,#bottom { animation:rise .18s var(--ease) }
   .tool-row[open]>.tool-detail,.process[open]>div { animation:fade .2s ease }
   #shade,.sak-dialog-backdrop { animation:fade .2s ease }
   #status:not(:empty):not(.error):not(:has(*))::before { animation:spin .8s linear infinite }

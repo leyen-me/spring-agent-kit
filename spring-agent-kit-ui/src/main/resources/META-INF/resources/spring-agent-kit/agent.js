@@ -471,7 +471,8 @@
     filter:['筛选对话','Filter chats'], recent:['最近对话','Recent chats'], pinned:['已置顶','Pinned'],
     archived:['已归档','Archived'], more:['加载更多','Load more'], settings:['设置','Settings'],
     importChat:['导入对话','Import chat'], resize:['调整侧栏宽度','Resize sidebar'], agent:['助手','Agent'],
-    rename:['重命名','Rename'], manage:['管理对话','Manage chat'], bottom:['回到底部','Scroll to bottom'],
+    rename:['重命名','Rename'], manage:['管理对话','Manage chat'], sessionMenu:['对话操作','Chat actions'],
+    bottom:['回到底部','Scroll to bottom'],
     input:['有什么想聊的？','Message your assistant'], attach:['添加附件','Attach files'], model:['模型','Model'],
     reasoning:['推理等级','Reasoning'], r_none:['不思考','Off'], r_minimal:['极低','Minimal'],
     r_low:['低','Low'], r_medium:['中','Medium'], r_high:['高','High'], r_xhigh:['极高','Extra high'],
@@ -768,6 +769,7 @@
     if (!root || dialogStack.some(entry => entry.root === root)) return;
     const panel = root.querySelector('.sak-dialog');
     if (!panel) return;
+    closeSessionMenu();
     closeSelects(null);
     const active = document.activeElement;
     const previousFocus = returnFocus && returnFocus.isConnected ? returnFocus
@@ -932,7 +934,11 @@
   let preferredReasoning = 'none';
   let reasoning = 'none';
   let reasoningQueue = Promise.resolve();
+  let sessionMenu = null;
+  let renameTarget = null;
+  const sessionItems = new WeakMap();
   const sessionPath = () => '/sessions/' + encodeURIComponent(session.id);
+  const sessionPathFor = id => '/sessions/' + encodeURIComponent(id);
 
   async function request(path, body, method = body ? 'POST' : 'GET') {
     const headers = body ? jsonHeaders('application/json') : {Accept:'application/json'};
@@ -949,8 +955,13 @@
     el('status').classList.toggle('error', error);
   }
   function restoreFocusAfterAction(target) {
-    if (!(target instanceof HTMLElement) || !target.isConnected || target.disabled
-      || target.hidden || target.closest('[hidden],[inert]')) return;
+    if (!(target instanceof HTMLElement)) return;
+    if (!target.isConnected && target.dataset.sessionId) {
+      const id = target.dataset.sessionId;
+      target = Array.from(el('sessions').querySelectorAll('button[data-session-id]'))
+        .find(row => row.dataset.sessionId === id) || target;
+    }
+    if (!target.isConnected || target.disabled || target.hidden || target.closest('[hidden],[inert]')) return;
     const active = document.activeElement;
     if (active && active !== document.body && active !== document.documentElement && active !== target) return;
     target.focus({preventScroll:true});
@@ -968,6 +979,104 @@
       if (returnFocus) restoreFocusAfterAction(returnFocus);
     }
   }
+  function closeSessionMenu({restoreFocus = false} = {}) {
+    const menu = el('session-menu');
+    if (!menu) return;
+    const state = sessionMenu;
+    sessionMenu = null;
+    menu.hidden = true;
+    menu.replaceChildren();
+    if (restoreFocus && state?.row instanceof HTMLElement && state.row.isConnected) {
+      state.row.focus({preventScroll:true});
+    }
+  }
+  function positionSessionMenu(menu, x, y) {
+    const margin = 8;
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = document.documentElement.clientHeight || window.innerHeight;
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    let left = x;
+    let top = y;
+    if (left + width > viewportWidth - margin) left = viewportWidth - width - margin;
+    if (top + height > viewportHeight - margin) top = viewportHeight - height - margin;
+    menu.style.left = Math.max(margin, left) + 'px';
+    menu.style.top = Math.max(margin, top) + 'px';
+  }
+  function openSessionMenu(item, row, {x, y}) {
+    const target = item?.id ? (session?.id === item.id ? session : item) : null;
+    if (!target || !row?.isConnected) return;
+    const menu = el('session-menu');
+    if (!menu) return;
+    closeSessionMenu();
+    closeSelects(null);
+    menu.replaceChildren();
+    const addItem = (action, key, run) => {
+      const node = create('button', t(key));
+      node.type = 'button';
+      node.setAttribute('role','menuitem');
+      node.dataset.action = action;
+      node.onclick = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        closeSessionMenu();
+        if (busy) return;
+        run();
+      };
+      menu.append(node);
+    };
+    addItem('rename', 'rename', () => openRenameDialog(row, target));
+    addItem('pin', target.pinned ? 'unpin' : 'pin',
+      () => perform(() => change({pinned: !target.pinned}, target), {returnFocus: row}));
+    addItem('archive', target.archived ? 'restore' : 'archive',
+      () => perform(() => change({archived: !target.archived}, target), {returnFocus: row}));
+    addItem('export', 'exportChat', () => perform(() => exportSession(target), {returnFocus: row}));
+    sessionMenu = {item: target, row};
+    menu.hidden = false;
+    menu.style.left = '0px';
+    menu.style.top = '0px';
+    positionSessionMenu(menu, x, y);
+    menu.querySelector('[role="menuitem"]')?.focus({preventScroll:true});
+  }
+  const sessionMenuNode = el('session-menu');
+  sessionMenuNode?.addEventListener('keydown', event => {
+    if (!sessionMenu) return;
+    const items = Array.from(sessionMenuNode.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+    if (!items.length) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault();
+      event.stopPropagation();
+      const index = items.indexOf(document.activeElement);
+      const current = index < 0 ? 0 : index;
+      const next = event.key === 'Home' ? 0
+        : event.key === 'End' ? items.length - 1
+        : event.key === 'ArrowDown' ? (current + 1) % items.length
+        : (current - 1 + items.length) % items.length;
+      items[next].focus({preventScroll:true});
+      return;
+    }
+    if (event.key === 'Tab') closeSessionMenu();
+  });
+  document.addEventListener('keydown', event => {
+    if (!sessionMenu || event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeSessionMenu({restoreFocus:true});
+  }, true);
+  document.addEventListener('pointerdown', event => {
+    if (sessionMenu && event.target instanceof Node && !sessionMenuNode.contains(event.target)) {
+      closeSessionMenu();
+    }
+  }, true);
+  const closeMenuOnScroll = event => {
+    if (sessionMenu && (!(event.target instanceof Node) || !sessionMenuNode.contains(event.target))) {
+      closeSessionMenu();
+    }
+  };
+  document.addEventListener('scroll', closeMenuOnScroll, true);
+  window.addEventListener('scroll', closeMenuOnScroll, true);
+  window.addEventListener('resize', () => closeSessionMenu());
+  window.addEventListener('blur', () => closeSessionMenu());
   function button(text, action) {
     const node = create('button', text);
     node.onclick = () => perform(action);
@@ -1026,18 +1135,23 @@
         if (filter === 'archived' ? !item.archived : item.archived || (filter === 'pinned' && !item.pinned)) continue;
         const row = button((item.pinned ? '☆ ' : '') + item.title, () => select(item));
         row.title = item.title + ' · ' + new Date(item.updatedAt).toLocaleString();
+        row.dataset.sessionId = String(item.id);
+        sessionItems.set(row, item);
         if (item.status !== 'idle') row.append(create('small', t(item.status)));
         row.classList.toggle('active', item.id === session?.id);
         if (item.id === session?.id) row.setAttribute('aria-current', 'true');
         rows.append(row);
       }
-      if (reset) sessions.replaceChildren(rows);
-      else sessions.append(rows);
+      if (reset) {
+        closeSessionMenu();
+        sessions.replaceChildren(rows);
+      } else sessions.append(rows);
       el('more').hidden = items.length < 100;
       if (!sessions.children.length) sessions.append(create('div', t('empty'), 'empty-state'));
       sessions.removeAttribute('aria-busy');
     } catch (error) {
       if (version !== listVersion) return;
+      if (reset) closeSessionMenu();
       const retry = button(t('retry'), () => list());
       if (reset) sessions.replaceChildren(retry);
       else sessions.append(retry);
@@ -1066,6 +1180,26 @@
   syncQueryClear();
   el('more').onclick = () => list(false);
   el('filter').onchange = () => list();
+  const sessionsNode = el('sessions');
+  sessionsNode.addEventListener('contextmenu', event => {
+    const row = event.target.closest?.('button[data-session-id]');
+    const item = row && sessionsNode.contains(row) ? sessionItems.get(row) : null;
+    if (!row || !item) {
+      if (sessionMenu) closeSessionMenu();
+      return;
+    }
+    event.preventDefault();
+    openSessionMenu(item, row, {x:event.clientX, y:event.clientY});
+  });
+  sessionsNode.addEventListener('keydown', event => {
+    if (event.key !== 'ContextMenu' && event.key !== 'Apps' && !(event.shiftKey && event.key === 'F10')) return;
+    const row = event.target.closest?.('button[data-session-id]');
+    const item = row && sessionsNode.contains(row) ? sessionItems.get(row) : null;
+    if (!row || !item) return;
+    event.preventDefault();
+    const rect = row.getBoundingClientRect();
+    openSessionMenu(item, row, {x:rect.left + 12, y:rect.bottom});
+  });
 
   function currentAgent() {
     const id = el('agents').value;
@@ -1925,20 +2059,29 @@
     }
   }
 
-  async function change(patch) {
-    const updated = await request(sessionPath(), patch, 'PATCH');
-    session = normalizeSession({...session, ...(updated && typeof updated === 'object' ? updated : {})});
-    el('title').textContent = session.title;
+  async function change(patch, target = session) {
+    if (!target?.id) return;
+    const current = !!session && session.id === target.id;
+    const updated = await request(sessionPathFor(target.id), patch, 'PATCH');
+    const result = updated && typeof updated === 'object' ? updated : {};
+    if (current) {
+      session = normalizeSession({...session, ...result});
+      el('title').textContent = session.title;
+    } else {
+      Object.assign(target, normalizeSession({...target, ...result}));
+    }
     closeAllDialogs();
     await list();
   }
-  function openRenameDialog(returnFocus) {
-    if (!session) return;
-    el('rename-input').value = session.title || '';
+  function openRenameDialog(returnFocus, target = session) {
+    if (!target?.id) return;
+    renameTarget = target;
+    el('rename-input').value = target.title || '';
     openDialog(el('rename-dialog'), {focus: el('rename-input'), returnFocus});
   }
   function submitRename() {
-    if (!session) {
+    const target = renameTarget || session;
+    if (!target?.id) {
       closeDialog(el('rename-dialog'));
       return;
     }
@@ -1948,7 +2091,18 @@
       return;
     }
     const returnFocus = closeDialog(el('rename-dialog'));
-    perform(() => change({title}), {returnFocus});
+    renameTarget = null;
+    perform(() => change({title}, target), {returnFocus});
+  }
+  async function exportSession(target) {
+    if (!target?.id) return;
+    const archive = await request(sessionPathFor(target.id) + '/export');
+    const blob = new Blob([JSON.stringify(archive, null, 2)], {type:'application/json'});
+    const link = create('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = target.id + '.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
   el('rename-form').onsubmit = event => {
     event.preventDefault();
@@ -1960,7 +2114,10 @@
       submitRename();
     }
   };
-  el('rename-cancel').onclick = () => closeDialog(el('rename-dialog'));
+  el('rename-cancel').onclick = () => {
+    renameTarget = null;
+    closeDialog(el('rename-dialog'));
+  };
   el('manage').onclick = () => {
     if (!session) return;
     el('pin').textContent = t(session.pinned ? 'unpin' : 'pin');
@@ -1969,19 +2126,13 @@
   };
   el('rename').onclick = () => {
     closeDialog(el('actions'));
-    openRenameDialog(el('manage'));
+    openRenameDialog(el('manage'), session);
   };
-  el('title').onclick = () => openRenameDialog(el('title'));
+  el('title').onclick = () => openRenameDialog(el('title'), session);
   el('pin').onclick = () => perform(() => change({pinned:!session.pinned}), {returnFocus: el('manage')});
   el('archive').onclick = () => perform(() => change({archived:!session.archived}), {returnFocus: el('manage')});
   el('export').onclick = () => perform(async () => {
-    const archive = await request(sessionPath() + '/export');
-    const blob = new Blob([JSON.stringify(archive, null, 2)], {type:'application/json'});
-    const link = create('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = session.id + '.json';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    await exportSession(session);
     closeDialog(el('actions'));
   }, {returnFocus: el('manage')});
   el('import').onclick = () => el('json').click();

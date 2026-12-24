@@ -9,6 +9,15 @@ const sessionState = {
   id:'00000000-0000-0000-0000-000000000001', title:'Example', agentId:'demo', status:'idle',
   model:'offline', reasoningLevel:'high', updatedAt:'2026-01-01T00:00:00Z'
 };
+const inactiveState = {
+  id:'00000000-0000-0000-0000-000000000003', title:'Inactive chat', agentId:'demo', status:'idle',
+  model:'offline', reasoningLevel:'low', updatedAt:'2025-12-31T00:00:00Z', pinned:false, archived:false
+};
+const sessionStates = [sessionState, inactiveState];
+const sessionFor = url => {
+  const match = url.match(/\/sessions\/([^/?#]+)/);
+  return match ? sessionStates.find(item => item.id === decodeURIComponent(match[1])) : null;
+};
 const assert = (value, message) => { if (!value) throw new Error(message); };
 const bodyOf = body => body ? JSON.parse(body) : {};
 window.fetch = async (url, {method = 'GET', headers, body}) => {
@@ -43,7 +52,7 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     const query = new URL(url, location.href).searchParams.get('q') || '';
     if (query) return Response.json([]);
     sessionListCalls++;
-    return Response.json(sessionListCalls === 1 ? [] : [{...sessionState}]);
+    return Response.json(sessionListCalls === 1 ? [] : sessionStates.map(item => ({...item})));
   }
   if (url.endsWith('/sessions') && method === 'POST') {
     Object.assign(sessionState, {
@@ -55,12 +64,18 @@ window.fetch = async (url, {method = 'GET', headers, body}) => {
     return Response.json({...sessionState});
   }
   if (url.includes('/sessions/') && method === 'PATCH') {
-    Object.assign(sessionState, input);
-    return Response.json({...sessionState});
+    const target = sessionFor(url) || sessionState;
+    Object.assign(target, input);
+    return Response.json({...target});
+  }
+  if (url.includes('/sessions/') && url.endsWith('/export') && method === 'GET') {
+    const target = sessionFor(url);
+    assert(target, 'Unknown export session');
+    return Response.json({session:{...target}, exportedAt:'2026-01-01T00:00:00Z'});
   }
   if (url.includes('/sessions/') && !url.endsWith('/events') && !url.includes('/messages')
       && !url.includes('/answers') && !url.includes('/fork') && method === 'GET') {
-    return Response.json({...sessionState});
+    return Response.json({...(sessionFor(url) || sessionState)});
   }
   if (url.endsWith('/messages')) return Response.json({turnId:'turn'});
   if (url.endsWith('/answers')) return Response.json({accepted:true});

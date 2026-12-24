@@ -779,6 +779,290 @@
   await until(() => !manageButton.disabled, 'Controls should re-enable after export');
   assert(promptCalls === 0, 'No modal flow should invoke native prompt');
 
+  if (mobile) {
+    byId('show-nav').click();
+    await tick(350);
+  }
+  const inactiveState = {id:'00000000-0000-0000-0000-000000000003'};
+  const contextMenu = byId('session-menu');
+  const contextRow = id => Array.from(byId('sessions').querySelectorAll('button[data-session-id]'))
+    .find(row => row.dataset.sessionId === id);
+  const menuItem = action => contextMenu.querySelector(`[role="menuitem"][data-action="${action}"]`);
+  const openRowMenu = (row, x, y) => {
+    const rect = row.getBoundingClientRect();
+    const event = new MouseEvent('contextmenu', {
+      bubbles:true, cancelable:true,
+      clientX:x ?? rect.left + 24, clientY:y ?? rect.top + 12
+    });
+    const dispatched = row.dispatchEvent(event);
+    return {event, dispatched};
+  };
+  const menuLabels = {
+    rename:/^(重命名|Rename)$/, pin:/^(置顶|Pin)$/, unpin:/^(取消置顶|Unpin)$/,
+    archive:/^(归档|Archive)$/, restore:/^(取消归档|Unarchive)$/, exportChat:/^(导出对话|Export chat)$/
+  };
+  const patchFor = id => requests.filter(([url, method]) =>
+    method === 'PATCH' && url.endsWith('/sessions/' + id)).pop();
+  const patchBodyFor = id => {
+    const entry = patchFor(id);
+    return entry ? JSON.parse(entry[2]) : {};
+  };
+  await until(() => contextRow(sessionState.id) && contextRow(inactiveState.id),
+    'Context menu session fixtures were not rendered');
+  const activeContextBefore = {
+    title:byId('title').textContent, path:location.pathname, id:sessionState.id
+  };
+
+  const menuFilterField = byId('filter').previousElementSibling;
+  const menuFilterTrigger = menuFilterField.querySelector('.sak-select-trigger');
+  const menuFilterList = menuFilterField.querySelector('.sak-select-list');
+  menuFilterTrigger.click();
+  assert(!menuFilterList.hidden, 'Filter select should open before context menu test');
+  let inactiveRow = contextRow(inactiveState.id);
+  const pointer = openRowMenu(inactiveRow, 80, 120);
+  assert(pointer.dispatched === false && pointer.event.defaultPrevented,
+    'Session contextmenu should prevent the native menu');
+  assert(menuFilterList.hidden, 'Opening the session context menu should close an open select');
+  assert(!contextMenu.hidden && contextMenu.getAttribute('role') === 'menu',
+    'Session context menu should open as a menu');
+  assert(parseFloat(getComputedStyle(contextMenu).zIndex) > parseFloat(getComputedStyle(actionsRoot).zIndex),
+    'Session context menu should layer above dialogs');
+  assert(Math.abs(parseFloat(contextMenu.style.left) - 80) <= 1
+    && Math.abs(parseFloat(contextMenu.style.top) - 120) <= 1,
+    'Pointer context menu should be positioned at the pointer');
+  const initialItems = Array.from(contextMenu.querySelectorAll('[role="menuitem"]'));
+  assert(initialItems.length === 4
+    && initialItems.map(item => item.dataset.action).join(',') === 'rename,pin,archive,export',
+    'Session context menu items are incorrect');
+  assert(menuLabels.pin.test(menuItem('pin').textContent)
+    && menuLabels.archive.test(menuItem('archive').textContent)
+    && menuLabels.rename.test(menuItem('rename').textContent)
+    && menuLabels.exportChat.test(menuItem('export').textContent),
+    'Inactive session context menu labels are incorrect');
+  assert(document.activeElement === initialItems[0], 'Context menu should focus its first item');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path
+    && contextRow(sessionState.id).classList.contains('active')
+    && !inactiveRow.classList.contains('active'),
+    'Right-clicking an inactive row must not change the active session');
+  await frame();
+  assert(contextMenu.getBoundingClientRect().right <= innerWidth
+    && contextMenu.getBoundingClientRect().bottom <= innerHeight,
+    'Pointer context menu should stay within the viewport');
+
+  document.body.dispatchEvent(new Event('pointerdown', {bubbles:true}));
+  assert(contextMenu.hidden, 'Outside pointerdown should close the session context menu');
+
+  openRowMenu(inactiveRow, innerWidth - 1, innerHeight - 1);
+  assert(!contextMenu.hidden, 'Clamped context menu should open');
+  const clampedRect = contextMenu.getBoundingClientRect();
+  assert(clampedRect.left >= 0 && clampedRect.top >= 0
+    && clampedRect.right <= innerWidth && clampedRect.bottom <= innerHeight
+    && parseFloat(contextMenu.style.left) < innerWidth - 1
+    && parseFloat(contextMenu.style.top) < innerHeight - 1,
+    'Context menu should clamp to the viewport at the right and bottom edges');
+
+  document.dispatchEvent(new Event('scroll', {bubbles:true}));
+  assert(contextMenu.hidden, 'Scroll should close the session context menu');
+
+  openRowMenu(inactiveRow);
+  window.dispatchEvent(new Event('resize'));
+  assert(contextMenu.hidden, 'Window resize should close the session context menu');
+
+  openRowMenu(inactiveRow);
+  window.dispatchEvent(new Event('blur'));
+  assert(contextMenu.hidden, 'Window blur should close the session context menu');
+
+  inactiveRow.focus();
+  const contextKey = new KeyboardEvent('keydown', {
+    key:'ContextMenu', bubbles:true, cancelable:true
+  });
+  inactiveRow.dispatchEvent(contextKey);
+  assert(contextKey.defaultPrevented && !contextMenu.hidden, 'ContextMenu key should open the session menu');
+  const keyboardRowRect = inactiveRow.getBoundingClientRect();
+  const expectedKeyboardLeft = Math.max(8, Math.min(keyboardRowRect.left + 12,
+    innerWidth - contextMenu.offsetWidth - 8));
+  const expectedKeyboardTop = Math.max(8, Math.min(keyboardRowRect.bottom,
+    innerHeight - contextMenu.offsetHeight - 8));
+  assert(Math.abs(parseFloat(contextMenu.style.left) - expectedKeyboardLeft) <= 1
+    && Math.abs(parseFloat(contextMenu.style.top) - expectedKeyboardTop) <= 1,
+    'Keyboard context menu should open near the focused row');
+  assert(document.activeElement === menuItem('rename'), 'Keyboard context menu should focus the first item');
+  const key = name => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {
+    key:name, bubbles:true, cancelable:true
+  }));
+  key('ArrowDown');
+  assert(document.activeElement === menuItem('pin'), 'ArrowDown should move to the next menu item');
+  key('End');
+  assert(document.activeElement === menuItem('export'), 'End should move to the last menu item');
+  key('ArrowDown');
+  assert(document.activeElement === menuItem('rename'), 'ArrowDown should wrap to the first menu item');
+  key('ArrowUp');
+  assert(document.activeElement === menuItem('export'), 'ArrowUp should wrap to the last menu item');
+  key('Home');
+  assert(document.activeElement === menuItem('rename'), 'Home should move to the first menu item');
+  const escape = new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true});
+  document.activeElement.dispatchEvent(escape);
+  assert(escape.defaultPrevented && contextMenu.hidden, 'Escape should close the session context menu');
+  assert(document.activeElement === inactiveRow, 'Escape should restore focus to the originating row');
+  assert(!app.classList.contains('closed') && renameRoot.hidden && actionsRoot.hidden,
+    'Closing the context menu should not close the sidebar or a dialog');
+
+  inactiveRow.focus();
+  const shiftF10 = new KeyboardEvent('keydown', {
+    key:'F10', shiftKey:true, bubbles:true, cancelable:true
+  });
+  inactiveRow.dispatchEvent(shiftF10);
+  assert(shiftF10.defaultPrevented && !contextMenu.hidden
+    && document.activeElement === menuItem('rename'),
+    'Shift+F10 should open the session menu near the focused row');
+  key('Tab');
+  assert(contextMenu.hidden, 'Tab should close the session context menu');
+
+  const inactiveTitlePatches = requests.filter(([url, method, body]) =>
+    method === 'PATCH' && url.endsWith('/sessions/' + inactiveState.id)
+    && body && Object.hasOwn(JSON.parse(body), 'title')).length;
+  inactiveRow.focus();
+  openRowMenu(inactiveRow);
+  menuItem('rename').click();
+  assert(contextMenu.hidden && !renameRoot.hidden,
+    'Context menu rename should close the menu before opening the dialog');
+  assert(renameInput.value === 'Inactive chat', 'Rename dialog should be prefilled with the target title');
+  assert(document.activeElement === renameInput, 'Context menu rename should focus the input');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path,
+    'Opening rename for an inactive session must not switch sessions');
+  renameInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+  assert(renameRoot.hidden
+    && requests.filter(([url, method, body]) => method === 'PATCH'
+      && url.endsWith('/sessions/' + inactiveState.id) && body
+      && Object.hasOwn(JSON.parse(body), 'title')).length === inactiveTitlePatches,
+    'Cancelling inactive rename should not PATCH');
+  assert(document.activeElement === inactiveRow,
+    'Cancelling context menu rename should restore focus to the originating row');
+
+  openRowMenu(inactiveRow);
+  menuItem('rename').click();
+  renameInput.value = '  Inactive Renamed  ';
+  byId('rename-save').click();
+  await until(() => renameRoot.hidden
+    && requests.filter(([url, method, body]) => method === 'PATCH'
+      && url.endsWith('/sessions/' + inactiveState.id) && body
+      && Object.hasOwn(JSON.parse(body), 'title')).length === inactiveTitlePatches + 1,
+    'Inactive rename should PATCH the target session');
+  const inactiveRenameRequest = patchFor(inactiveState.id);
+  assert(JSON.parse(inactiveRenameRequest[2]).title === 'Inactive Renamed',
+    'Inactive rename should send the trimmed title to the inactive id');
+  await until(() => contextRow(inactiveState.id)?.textContent.includes('Inactive Renamed'),
+    'Inactive rename should refresh the session list');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path
+    && contextRow(sessionState.id).classList.contains('active')
+    && !contextRow(inactiveState.id).classList.contains('active'),
+    'Renaming an inactive session must keep the active session and header unchanged');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after inactive rename');
+  await tick();
+  assert(document.activeElement === contextRow(inactiveState.id),
+    'Refreshed target row should regain focus after rename');
+
+  inactiveRow = contextRow(inactiveState.id);
+  openRowMenu(inactiveRow);
+  assert(menuLabels.pin.test(menuItem('pin').textContent), 'Unpinned target should show pin label');
+  menuItem('pin').click();
+  assert(contextMenu.hidden, 'Pin action should close the context menu');
+  await until(() => patchBodyFor(inactiveState.id).pinned === true
+    && contextRow(inactiveState.id)?.textContent.includes('☆'),
+    'Context menu pin should PATCH the inactive session and refresh the list');
+  assert(JSON.parse(patchFor(inactiveState.id)[2]).pinned === true,
+    'Inactive pin should send pinned=true to its own id');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path
+    && contextRow(sessionState.id).classList.contains('active'),
+    'Pinning an inactive session must not activate it');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after inactive pin');
+
+  openRowMenu(contextRow(inactiveState.id));
+  assert(menuLabels.unpin.test(menuItem('pin').textContent), 'Pinned target should show unpin label');
+  menuItem('pin').click();
+  await until(() => patchBodyFor(inactiveState.id).pinned === false
+    && !contextRow(inactiveState.id)?.textContent.includes('☆'),
+    'Context menu unpin should restore the inactive session');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after inactive unpin');
+
+  openRowMenu(contextRow(inactiveState.id));
+  assert(menuLabels.archive.test(menuItem('archive').textContent), 'Active target should show archive label');
+  menuItem('archive').click();
+  await until(() => patchBodyFor(inactiveState.id).archived === true
+    && !contextRow(inactiveState.id),
+    'Archived inactive session should leave the recent list');
+  assert(JSON.parse(patchFor(inactiveState.id)[2]).archived === true,
+    'Inactive archive should send archived=true to its own id');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path,
+    'Archiving an inactive session must not change the active session header');
+  byId('filter').value = 'archived';
+  byId('filter').dispatchEvent(new Event('change'));
+  await until(() => contextRow(inactiveState.id) && !contextRow(sessionState.id),
+    'Archived filter should show only the archived target');
+  openRowMenu(contextRow(inactiveState.id));
+  assert(menuLabels.restore.test(menuItem('archive').textContent), 'Archived target should show restore label');
+  menuItem('archive').click();
+  await until(() => patchBodyFor(inactiveState.id).archived === false
+    && !contextRow(inactiveState.id),
+    'Restored session should leave the archived filter');
+  assert(JSON.parse(patchFor(inactiveState.id)[2]).archived === false,
+    'Restore should send archived=false to the inactive id');
+  byId('filter').value = 'recent';
+  byId('filter').dispatchEvent(new Event('change'));
+  await until(() => contextRow(inactiveState.id) && contextRow(sessionState.id),
+    'Recent filter should show both sessions again');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after archive and restore');
+
+  const inactiveExports = () => requests.filter(([url, method]) =>
+    method === 'GET' && url.endsWith('/sessions/' + inactiveState.id + '/export')).length;
+  const inactiveExportsBefore = inactiveExports();
+  openRowMenu(contextRow(inactiveState.id));
+  menuItem('export').click();
+  assert(contextMenu.hidden, 'Export action should close the context menu');
+  await until(() => inactiveExports() === inactiveExportsBefore + 1,
+    'Inactive export should request the target session archive');
+  assert(byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path,
+    'Exporting an inactive session must not switch sessions');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after inactive export');
+
+  const activeRowForMenu = contextRow(sessionState.id);
+  openRowMenu(activeRowForMenu);
+  assert(menuLabels.unpin.test(menuItem('pin').textContent)
+    && menuLabels.archive.test(menuItem('archive').textContent),
+    'Active session context menu should reflect its own pin and archive state');
+  menuItem('pin').click();
+  await until(() => sessionState.pinned === false
+    && JSON.parse(patchFor(sessionState.id)[2]).pinned === false,
+    'Active context menu pin should PATCH the active session');
+  assert(contextMenu.hidden && byId('title').textContent === activeContextBefore.title
+    && location.pathname === activeContextBefore.path,
+    'Active context menu pin should keep the current session selected');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after active pin');
+
+  openRowMenu(contextRow(sessionState.id));
+  menuItem('rename').click();
+  assert(!renameRoot.hidden && renameInput.value === activeContextBefore.title,
+    'Active context rename should prefill the active title');
+  renameInput.value = 'Context Active Title';
+  renameInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+  await until(() => renameRoot.hidden && byId('title').textContent === 'Context Active Title',
+    'Active context rename should update the header');
+  assert(sessionState.title === 'Context Active Title'
+    && JSON.parse(patchFor(sessionState.id)[2]).title === 'Context Active Title',
+    'Active context rename should PATCH the active session');
+  await until(() => contextRow(sessionState.id)?.textContent.includes('Context Active Title'),
+    'Active context rename should refresh the list');
+  assert(location.pathname === activeContextBefore.path
+    && contextRow(sessionState.id).classList.contains('active'),
+    'Active context rename should keep the active route and row');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after active rename');
+
   if (mobile) byId('show-nav').click();
   byId('new').click();
   await tick();
