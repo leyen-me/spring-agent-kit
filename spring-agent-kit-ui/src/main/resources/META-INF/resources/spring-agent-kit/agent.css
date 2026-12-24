@@ -294,15 +294,26 @@ main>header .sak-select .sak-select-trigger { color:var(--ink); font-weight:600;
 .sak-select-option svg { width:15px; height:15px; color:var(--accent-ink) }
 .sak-select-option.active { background:var(--hover) }
 .sak-select-option[aria-selected=true] { color:var(--accent-ink); font-weight:600 }
-dialog { width:min(400px,94%); padding:16px 18px 18px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-lg) }
-dialog::backdrop { background:var(--backdrop); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px) }
-dialog header { margin-bottom:6px }
-dialog h2 { margin:0; font-size:16px; font-weight:650 }
-dialog header button { color:var(--muted) }
-dialog label { justify-content:space-between; gap:12px; min-height:46px; border-top:1px solid var(--line) }
-dialog label>.sak-select { flex:1; max-width:62%; justify-content:flex-end }
-dialog label>.sak-select .sak-select-trigger { min-width:130px; justify-content:space-between; border-color:var(--line); color:var(--ink) }
-dialog>button { width:100%; margin-top:2px; padding:9px 10px; text-align:left }
+html:has(.sak-dialog-backdrop:not([hidden])),body:has(.sak-dialog-backdrop:not([hidden])) { overflow:hidden }
+.sak-dialog-backdrop { position:fixed; inset:0; z-index:9000; display:flex; align-items:center; justify-content:center; padding:12px; background:var(--backdrop); -webkit-backdrop-filter:blur(3px); backdrop-filter:blur(3px) }
+.sak-dialog { width:min(400px,94%); max-height:calc(100dvh - 24px); overflow:auto; overscroll-behavior:contain; padding:16px 18px 18px; color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:18px; box-shadow:var(--shadow-lg) }
+.sak-dialog:focus { outline:none }
+.sak-dialog header { margin-bottom:6px }
+.sak-dialog h2 { margin:0; font-size:16px; font-weight:650 }
+.sak-dialog header button { color:var(--muted) }
+.sak-dialog label { justify-content:space-between; gap:12px; min-height:46px; border-top:1px solid var(--line) }
+.sak-dialog label>.sak-select { flex:1; max-width:62%; justify-content:flex-end }
+.sak-dialog label>.sak-select .sak-select-trigger { min-width:130px; justify-content:space-between; border-color:var(--line); color:var(--ink) }
+.sak-dialog>button { width:100%; margin-top:2px; padding:9px 10px; text-align:left }
+.sak-dialog label.sak-dialog-field { flex-direction:column; align-items:stretch; gap:6px; min-height:0; padding-top:10px; margin-top:2px }
+.sak-dialog-field>span { color:var(--muted); font-size:12.5px; font-weight:600 }
+#rename-input { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--ink); font-size:14px; outline:none; transition:border-color .15s ease,box-shadow .15s ease }
+#rename-input:focus,#rename-input:focus-visible { border-color:var(--accent-ink); box-shadow:var(--ring); outline:none }
+.sak-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:14px }
+.sak-dialog-actions button { padding:8px 16px; border:1px solid var(--line); border-radius:10px; font-weight:550 }
+.sak-dialog-actions #rename-save { border-color:transparent; background:var(--accent-fill); color:var(--on-accent) }
+.sak-dialog-actions #rename-save:hover:not(:disabled) { background:var(--accent-fill); filter:brightness(1.08) }
+.sak-dialog-actions #rename-cancel:hover:not(:disabled) { border-color:color-mix(in srgb,var(--accent-ink) 40%,var(--line)) }
 input[type=checkbox] {
   -webkit-appearance:none; appearance:none; flex:none; width:36px; height:21px; margin:0; padding:0;
   border:1px solid var(--line); border-radius:999px; background-color:var(--hover);
@@ -344,7 +355,7 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent-ink); outlin
 }
 @media (hover:none) and (pointer:coarse) {
   .code-copy,.message-actions .msg-action { opacity:1; pointer-events:auto }
-  #sessions button,.sak-select-option,.slash-option { min-height:42px }
+  #sessions button,.sak-select-option,.slash-option,.sak-dialog-actions button { min-height:42px }
 }
 
 /* Motion */
@@ -365,9 +376,9 @@ article[data-state=running] .timeline>.content-block:last-child>:is(ul,ol):last-
   main:not(.empty) #composer { animation:settle .28s var(--ease) }
   .empty #welcome,.empty #suggestions { animation:rise .4s var(--ease) both }
   .user,.tool-row,.reasoning-block,.content-block,#interaction,.message-actions>span.error { animation:rise .26s var(--ease) both }
-  #slash-menu,.sak-select-list,dialog[open],#bottom { animation:rise .18s var(--ease) }
+  #slash-menu,.sak-select-list,.sak-dialog,#bottom { animation:rise .18s var(--ease) }
   .tool-row[open]>.tool-detail,.process[open]>div { animation:fade .2s ease }
-  #shade,dialog[open]::backdrop { animation:fade .2s ease }
+  #shade,.sak-dialog-backdrop { animation:fade .2s ease }
   #status:not(:empty):not(.error):not(:has(*))::before { animation:spin .8s linear infinite }
   #sessions[aria-busy=true]:empty::before,#sessions small::before { animation:blink 1.4s ease-in-out infinite }
   article[data-state=running] .timeline:empty::after { animation:pulse 1.2s ease-in-out infinite }

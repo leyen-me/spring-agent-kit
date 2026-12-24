@@ -24,6 +24,8 @@
   const mobile = matchMedia('(max-width:760px)').matches;
   const field = byId('sak-input');
   const enter = isComposing => field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter',isComposing}));
+  let promptCalls = 0;
+  window.prompt = () => { promptCalls++; throw new Error('Native window.prompt must not be used'); };
   if (window.__ROUTE_TEST__) {
     const sessionId = '00000000-0000-0000-0000-000000000001';
     await until(() => !document.querySelector('main').classList.contains('empty')
@@ -267,6 +269,8 @@
     return;
   }
   await until(() => byId('reasoning').options.length > 0 && byId('sessions').childNodes.length > 0, 'UI did not initialize');
+  assert(!document.querySelector('dialog'), 'Native dialog elements should not remain in the chat UI');
+  assert(promptCalls === 0, 'Native prompt must not be invoked');
   const assertEmptyCentered = (node, message) => {
     assert(node && getComputedStyle(node).textAlign === 'center', message + ' should be centered text');
     const rect = node.getBoundingClientRect();
@@ -598,7 +602,18 @@
     assert(!document.querySelector('main').inert, 'Mobile drawer failed to close');
   }
 
-  byId('settings').click();
+  if (mobile) byId('show-nav').click();
+  const settingsButton = byId('settings');
+  const prefsRoot = byId('preferences');
+  const prefsPanel = prefsRoot.querySelector('.sak-dialog');
+  const sidebarEl = byId('sidebar');
+  const mainEl = document.querySelector('main');
+  settingsButton.click();
+  assert(!prefsRoot.hidden && prefsPanel.getAttribute('role') === 'dialog'
+    && prefsPanel.getAttribute('aria-modal') === 'true'
+    && prefsPanel.getAttribute('aria-labelledby') === 'pref-heading', 'Settings should open a custom modal dialog');
+  assert(prefsPanel.contains(document.activeElement), 'Focus should move into the settings dialog');
+  assert(sidebarEl.inert && mainEl.inert, 'Background should be inert while settings is open');
   const expandBox = byId('expand');
   const confirmBox = byId('confirm');
   const boxStyle = getComputedStyle(expandBox);
@@ -620,14 +635,149 @@
   themeTrigger.click();
   const themeList = themeField.querySelector('.sak-select-list');
   assert(!themeList.hidden && themeTrigger.getAttribute('aria-expanded') === 'true', 'Custom select did not open');
+  assert(themeList.querySelector('.sak-select-option[data-value="dark"]')
+    && parseFloat(getComputedStyle(themeList).zIndex) > parseFloat(getComputedStyle(prefsRoot).zIndex),
+    'Custom select list should layer above the dialog backdrop');
   themeList.querySelector('.sak-select-option[data-value="dark"]').click();
   assert(themeSelect.value === 'dark', 'Custom select did not update native select');
   assert(document.documentElement.dataset.theme === 'dark', 'Theme preference failed');
   assert(themeList.hidden && themeTrigger.getAttribute('aria-expanded') === 'false', 'Custom select did not close');
-  byId('preferences').close();
+  prefsRoot.querySelector('header button').click();
+  assert(prefsRoot.hidden, 'Settings close button should close the dialog');
+  assert(document.activeElement === settingsButton, 'Settings close should restore focus to trigger');
+  assert(!sidebarEl.inert && (mobile ? mainEl.inert : !mainEl.inert),
+    'Background inert state should restore after settings close');
+  settingsButton.click();
+  prefsRoot.click();
+  assert(prefsRoot.hidden && document.activeElement === settingsButton,
+    'Clicking settings backdrop should close and restore focus');
+  settingsButton.click();
+  document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+  assert(prefsRoot.hidden && document.activeElement === settingsButton && !app.classList.contains('closed'),
+    'Escape should close settings without closing the sidebar and restore focus');
+  settingsButton.click();
+  const prefsFocusables = Array.from(prefsPanel.querySelectorAll('button:not([disabled]),input:not([disabled])'))
+    .filter(node => node.getClientRects().length > 0);
+  const prefsFirst = prefsFocusables[0];
+  const prefsLast = prefsFocusables[prefsFocusables.length - 1];
+  prefsLast.focus();
+  prefsLast.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', bubbles:true, cancelable:true}));
+  assert(document.activeElement === prefsFirst, 'Tab should wrap to the first focusable control in the dialog');
+  prefsFirst.dispatchEvent(new KeyboardEvent('keydown', {key:'Tab', shiftKey:true, bubbles:true, cancelable:true}));
+  assert(document.activeElement === prefsLast, 'Shift+Tab should wrap to the last focusable control in the dialog');
+  prefsRoot.querySelector('header button').click();
+  assert(prefsRoot.hidden, 'Settings dialog should close after focus trap check');
   themeSelect.value = 'auto';
   themeSelect.dispatchEvent(new Event('change'));
   assert(['light','dark'].includes(document.documentElement.dataset.theme), 'System theme preference failed');
+  if (mobile) byId('hide-nav').click();
+
+  await until(() => !byId('manage').disabled && !byId('title').disabled, 'Session controls should be idle');
+  const titleButton = byId('title');
+  const manageButton = byId('manage');
+  const renameRoot = byId('rename-dialog');
+  const renamePanel = renameRoot.querySelector('.sak-dialog');
+  const renameInput = byId('rename-input');
+  const actionsRoot = byId('actions');
+  const actionsPanel = actionsRoot.querySelector('.sak-dialog');
+  const titlePatches = () => requests.filter(([url, method, body]) =>
+    method === 'PATCH' && url.includes('/sessions/') && body && Object.hasOwn(JSON.parse(body), 'title'));
+  const originalTitle = titleButton.textContent;
+  const initialTitlePatches = titlePatches().length;
+  titleButton.click();
+  assert(!renameRoot.hidden && renamePanel.getAttribute('role') === 'dialog'
+    && renamePanel.getAttribute('aria-modal') === 'true'
+    && renamePanel.getAttribute('aria-labelledby') === 'rename-heading', 'Title should open the custom rename dialog');
+  assert(renameInput.value === originalTitle, 'Rename input should be prefilled with the session title');
+  assert(document.activeElement === renameInput, 'Rename dialog should focus its input');
+  renameInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+  assert(renameRoot.hidden && titlePatches().length === initialTitlePatches
+    && titleButton.textContent === originalTitle, 'Escape should cancel rename without a PATCH');
+  assert(document.activeElement === titleButton, 'Cancelled rename should restore focus to the title');
+  titleButton.click();
+  renameInput.value = '   ';
+  byId('rename-save').click();
+  await tick();
+  assert(!renameRoot.hidden && titlePatches().length === initialTitlePatches,
+    'Blank rename should not submit or close the dialog');
+  renameInput.value = '  Renamed Chat  ';
+  renameInput.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}));
+  await until(() => renameRoot.hidden && titlePatches().length === initialTitlePatches + 1
+    && titleButton.textContent === 'Renamed Chat', 'Enter should submit the trimmed title and close rename');
+  assert(JSON.parse(titlePatches().pop()[2]).title === 'Renamed Chat',
+    'Rename PATCH should contain the trimmed title');
+  assert(document.activeElement === titleButton, 'Submitted rename should restore focus to the trigger');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after rename');
+
+  manageButton.click();
+  assert(!actionsRoot.hidden && actionsPanel.getAttribute('role') === 'dialog'
+    && actionsPanel.getAttribute('aria-modal') === 'true'
+    && actionsPanel.getAttribute('aria-labelledby') === 'chat-heading', 'Manage should open the custom actions dialog');
+  assert(actionsPanel.contains(document.activeElement) && sidebarEl.inert && mainEl.inert,
+    'Actions dialog should take focus and make background inert');
+  actionsRoot.click();
+  assert(actionsRoot.hidden && document.activeElement === manageButton,
+    'Clicking actions backdrop should close and restore focus');
+  const sidebarClosedBeforeActions = app.classList.contains('closed');
+  manageButton.click();
+  document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+  assert(actionsRoot.hidden && document.activeElement === manageButton
+    && app.classList.contains('closed') === sidebarClosedBeforeActions,
+    'Escape should close actions without changing the sidebar');
+  manageButton.click();
+  actionsRoot.querySelector('header button').click();
+  assert(actionsRoot.hidden && document.activeElement === manageButton,
+    'Actions close button should close the dialog and restore focus');
+  manageButton.click();
+  byId('rename').click();
+  assert(actionsRoot.hidden && !renameRoot.hidden && renameInput.value === 'Renamed Chat',
+    'Actions rename should close actions and open rename prefilled');
+  assert(document.activeElement === renameInput, 'Actions rename should focus the rename input');
+  const patchesBeforeCancel = titlePatches().length;
+  byId('rename-cancel').click();
+  assert(renameRoot.hidden && titlePatches().length === patchesBeforeCancel,
+    'Rename cancel should close without a PATCH');
+  assert(document.activeElement === manageButton, 'Cancelled actions rename should restore focus to manage');
+  manageButton.click();
+  byId('rename').click();
+  renameInput.value = 'Saved Title';
+  byId('rename-save').click();
+  await until(() => renameRoot.hidden && titlePatches().length === patchesBeforeCancel + 1
+    && titleButton.textContent === 'Saved Title', 'Save button should submit the rename and update the header');
+  assert(JSON.parse(titlePatches().pop()[2]).title === 'Saved Title',
+    'Rename save button should PATCH the new title');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after saved rename');
+
+  manageButton.click();
+  byId('pin').click();
+  await until(() => sessionState.pinned === true && actionsRoot.hidden,
+    'Pin should PATCH the session and close actions');
+  assert(requests.some(([url, method, body]) => method === 'PATCH' && url.includes('/sessions/')
+    && body && JSON.parse(body).pinned === true), 'Pin should send pinned=true');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after pin');
+  manageButton.click();
+  byId('archive').click();
+  await until(() => sessionState.archived === true && actionsRoot.hidden,
+    'Archive should PATCH the session and close actions');
+  assert(requests.some(([url, method, body]) => method === 'PATCH' && url.includes('/sessions/')
+    && body && JSON.parse(body).archived === true), 'Archive should send archived=true');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after archive');
+  manageButton.click();
+  assert(/取消归档|Unarchive/.test(byId('archive').textContent), 'Archive action should toggle to restore label');
+  byId('archive').click();
+  await until(() => sessionState.archived === false && actionsRoot.hidden,
+    'Restore should PATCH the session and close actions');
+  assert(requests.some(([url, method, body]) => method === 'PATCH' && url.includes('/sessions/')
+    && body && JSON.parse(body).archived === false), 'Restore should send archived=false');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after restore');
+  const exportsBefore = requests.filter(([url]) => url.endsWith('/export')).length;
+  manageButton.click();
+  byId('export').click();
+  await until(() => actionsRoot.hidden
+    && requests.filter(([url]) => url.endsWith('/export')).length === exportsBefore + 1,
+    'Export should request the archive and close actions');
+  await until(() => !manageButton.disabled, 'Controls should re-enable after export');
+  assert(promptCalls === 0, 'No modal flow should invoke native prompt');
 
   if (mobile) byId('show-nav').click();
   byId('new').click();

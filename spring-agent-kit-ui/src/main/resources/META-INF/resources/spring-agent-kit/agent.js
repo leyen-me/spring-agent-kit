@@ -477,6 +477,7 @@
     r_low:['低','Low'], r_medium:['中','Medium'], r_high:['高','High'], r_xhigh:['极高','Extra high'],
     mode:['发送方式','Delivery'], queue:['排队','Queue'], steer:['插话','Steer'], slashMenu:['选择技能','Choose a skill'],
     cancel:['停止','Stop'], send:['发送','Send'], close:['关闭','Close'],
+    renameTitle:['对话标题','Chat title'], dialogCancel:['取消','Cancel'], dialogSave:['保存','Save'],
     theme:['外观','Appearance'], auto:['跟随系统','System'], light:['浅色','Light'], dark:['深色','Dark'],
     language:['语言','Language'], expand:['回答结束后保持步骤展开','Keep steps open after replies'],
     confirm:['批准操作前再次确认','Double-check approvals'], pin:['置顶','Pin'], unpin:['取消置顶','Unpin'],
@@ -754,10 +755,94 @@
     if (openSelect && !event.target.closest?.('.sak-select-list')) closeSelects(null);
   }, true);
   window.addEventListener('resize', () => closeSelects(null));
-  app.querySelectorAll('dialog').forEach(dialog => dialog.addEventListener('close', () => closeSelects(null)));
 
-  el('settings').onclick = () => el('preferences').showModal();
-  app.querySelectorAll('dialog header button').forEach(button => button.onclick = () => button.closest('dialog').close());
+  const dialogStack = [];
+  const dialogRoots = Array.from(app.querySelectorAll('.sak-dialog-backdrop'));
+  let dialogInertState = null;
+  function dialogFocusable(panel) {
+    return Array.from(panel.querySelectorAll(
+      'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
+    )).filter(node => !node.classList.contains('sak-native-select') && !node.closest('[hidden]') && node.getClientRects().length > 0);
+  }
+  function openDialog(root, {focus, returnFocus} = {}) {
+    if (!root || dialogStack.some(entry => entry.root === root)) return;
+    const panel = root.querySelector('.sak-dialog');
+    if (!panel) return;
+    closeSelects(null);
+    const active = document.activeElement;
+    const previousFocus = returnFocus && returnFocus.isConnected ? returnFocus
+      : (active instanceof HTMLElement && active !== document.body && !dialogRoots.some(item => item.contains(active)) ? active : null);
+    if (!dialogStack.length) {
+      dialogInertState = new Map();
+      for (const child of Array.from(app.children)) {
+        if (child.matches('.sak-dialog-backdrop')) continue;
+        dialogInertState.set(child, child.inert);
+        child.inert = true;
+      }
+    }
+    root.hidden = false;
+    dialogStack.push({root, panel, previousFocus});
+    const target = focus && panel.contains(focus) ? focus : (dialogFocusable(panel)[0] || panel);
+    target.focus({preventScroll:true});
+    if (target instanceof HTMLInputElement && target.type === 'text') target.select();
+  }
+  function closeDialog(root) {
+    if (!root) return;
+    const index = dialogStack.findIndex(entry => entry.root === root);
+    if (index < 0) {
+      root.hidden = true;
+      return;
+    }
+    const [entry] = dialogStack.splice(index, 1);
+    closeSelects(null);
+    root.hidden = true;
+    if (!dialogStack.length && dialogInertState) {
+      for (const [node, inert] of dialogInertState) node.inert = inert;
+      dialogInertState = null;
+    }
+    const target = entry.previousFocus;
+    if (target && target.isConnected && typeof target.focus === 'function') {
+      target.focus({preventScroll:true});
+    }
+    return target;
+  }
+  function closeAllDialogs() {
+    while (dialogStack.length) closeDialog(dialogStack[dialogStack.length - 1].root);
+  }
+  dialogRoots.forEach(root => {
+    root.addEventListener('click', event => {
+      if (event.target === root) closeDialog(root);
+    });
+    root.querySelectorAll('header button').forEach(button => button.onclick = () => closeDialog(root));
+  });
+  document.addEventListener('keydown', event => {
+    if (!dialogStack.length) return;
+    const {root, panel} = dialogStack[dialogStack.length - 1];
+    if (event.key === 'Escape') {
+      if (event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeDialog(root);
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const items = dialogFocusable(panel);
+    if (!items.length) {
+      event.preventDefault();
+      panel.focus({preventScroll:true});
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    const active = document.activeElement;
+    const outside = !panel.contains(active) || active === panel;
+    if (event.shiftKey ? (outside || active === first) : (outside || active === last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus({preventScroll:true});
+    }
+  });
+
+  el('settings').onclick = () => openDialog(el('preferences'), {returnFocus: el('settings')});
   const mobile = matchMedia('(max-width:760px)');
   function sidebar(open) {
     app.classList.toggle('closed', !open);
@@ -770,7 +855,7 @@
   el('hide-nav').onclick = el('shade').onclick = () => sidebar(false);
   el('show-nav').onclick = () => { sidebar(true); el('hide-nav').focus(); };
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && main.inert && !app.querySelector('dialog[open]')) sidebar(false);
+    if (event.key === 'Escape' && !event.defaultPrevented && main.inert && !dialogStack.length) sidebar(false);
   });
   const resize = el('resize');
   function width(value) {
@@ -863,14 +948,25 @@
     el('status').textContent = text;
     el('status').classList.toggle('error', error);
   }
-  async function perform(action) {
+  function restoreFocusAfterAction(target) {
+    if (!(target instanceof HTMLElement) || !target.isConnected || target.disabled
+      || target.hidden || target.closest('[hidden],[inert]')) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active !== document.documentElement && active !== target) return;
+    target.focus({preventScroll:true});
+  }
+  async function perform(action, {returnFocus} = {}) {
     if (busy) return;
     busy = true;
     controls();
     notice();
     try { await action(); }
     catch (error) { notice(error.message || t('failed'), true); }
-    finally { busy = false; controls(); }
+    finally {
+      busy = false;
+      controls();
+      if (returnFocus) restoreFocusAfterAction(returnFocus);
+    }
   }
   function button(text, action) {
     const node = create('button', text);
@@ -1833,20 +1929,51 @@
     const updated = await request(sessionPath(), patch, 'PATCH');
     session = normalizeSession({...session, ...(updated && typeof updated === 'object' ? updated : {})});
     el('title').textContent = session.title;
-    el('actions').close();
+    closeAllDialogs();
     await list();
   }
+  function openRenameDialog(returnFocus) {
+    if (!session) return;
+    el('rename-input').value = session.title || '';
+    openDialog(el('rename-dialog'), {focus: el('rename-input'), returnFocus});
+  }
+  function submitRename() {
+    if (!session) {
+      closeDialog(el('rename-dialog'));
+      return;
+    }
+    const title = el('rename-input').value.trim();
+    if (!title) {
+      el('rename-input').focus();
+      return;
+    }
+    const returnFocus = closeDialog(el('rename-dialog'));
+    perform(() => change({title}), {returnFocus});
+  }
+  el('rename-form').onsubmit = event => {
+    event.preventDefault();
+    submitRename();
+  };
+  el('rename-input').onkeydown = event => {
+    if (event.key === 'Enter' && !event.isComposing && event.keyCode !== 229) {
+      event.preventDefault();
+      submitRename();
+    }
+  };
+  el('rename-cancel').onclick = () => closeDialog(el('rename-dialog'));
   el('manage').onclick = () => {
+    if (!session) return;
     el('pin').textContent = t(session.pinned ? 'unpin' : 'pin');
     el('archive').textContent = t(session.archived ? 'restore' : 'archive');
-    el('actions').showModal();
+    openDialog(el('actions'), {returnFocus: el('manage')});
   };
-  el('rename').onclick = el('title').onclick = () => {
-    const title = window.prompt(t('rename'), session.title)?.trim();
-    if (title) perform(() => change({title}));
+  el('rename').onclick = () => {
+    closeDialog(el('actions'));
+    openRenameDialog(el('manage'));
   };
-  el('pin').onclick = () => perform(() => change({pinned:!session.pinned}));
-  el('archive').onclick = () => perform(() => change({archived:!session.archived}));
+  el('title').onclick = () => openRenameDialog(el('title'));
+  el('pin').onclick = () => perform(() => change({pinned:!session.pinned}), {returnFocus: el('manage')});
+  el('archive').onclick = () => perform(() => change({archived:!session.archived}), {returnFocus: el('manage')});
   el('export').onclick = () => perform(async () => {
     const archive = await request(sessionPath() + '/export');
     const blob = new Blob([JSON.stringify(archive, null, 2)], {type:'application/json'});
@@ -1855,8 +1982,8 @@
     link.download = session.id + '.json';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-    el('actions').close();
-  });
+    closeDialog(el('actions'));
+  }, {returnFocus: el('manage')});
   el('import').onclick = () => el('json').click();
   el('json').onchange = event => perform(async () => {
     const file = event.target.files[0];

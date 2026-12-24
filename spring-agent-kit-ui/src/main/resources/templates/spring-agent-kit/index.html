@@ -80,32 +80,50 @@
             </div>
         </div>
     </main>
-    <dialog id="preferences" aria-labelledby="pref-heading">
-        <header><h2 data-t="settings" id="pref-heading"></h2><button data-icon="close" data-label="close"></button></header>
-        <label><span data-t="theme"></span>
-            <select id="theme">
-                <option value="auto" data-t="auto"></option>
-                <option value="light" data-t="light"></option>
-                <option value="dark" data-t="dark"></option>
-            </select>
-        </label>
-        <label><span data-t="language"></span>
-            <select id="lang">
-                <option value="auto" data-t="auto"></option>
-                <option value="zh">中文</option>
-                <option value="en">English</option>
-            </select>
-        </label>
-        <label><span data-t="expand"></span><input type="checkbox" id="expand"></label>
-        <label><span data-t="confirm"></span><input type="checkbox" id="confirm"></label>
-    </dialog>
-    <dialog id="actions" aria-labelledby="chat-heading">
-        <header><h2 data-t="manage" id="chat-heading"></h2><button data-icon="close" data-label="close"></button></header>
-        <button data-t="rename" id="rename"></button>
-        <button id="pin"></button>
-        <button id="archive"></button>
-        <button data-t="exportChat" id="export"></button>
-    </dialog>
+    <div id="preferences" class="sak-dialog-backdrop" hidden>
+        <section class="sak-dialog" role="dialog" aria-modal="true" aria-labelledby="pref-heading" tabindex="-1">
+            <header><h2 data-t="settings" id="pref-heading"></h2><button type="button" data-icon="close" data-label="close"></button></header>
+            <label><span data-t="theme"></span>
+                <select id="theme">
+                    <option value="auto" data-t="auto"></option>
+                    <option value="light" data-t="light"></option>
+                    <option value="dark" data-t="dark"></option>
+                </select>
+            </label>
+            <label><span data-t="language"></span>
+                <select id="lang">
+                    <option value="auto" data-t="auto"></option>
+                    <option value="zh">中文</option>
+                    <option value="en">English</option>
+                </select>
+            </label>
+            <label><span data-t="expand"></span><input type="checkbox" id="expand"></label>
+            <label><span data-t="confirm"></span><input type="checkbox" id="confirm"></label>
+        </section>
+    </div>
+    <div id="actions" class="sak-dialog-backdrop" hidden>
+        <section class="sak-dialog" role="dialog" aria-modal="true" aria-labelledby="chat-heading" tabindex="-1">
+            <header><h2 data-t="manage" id="chat-heading"></h2><button type="button" data-icon="close" data-label="close"></button></header>
+            <button type="button" data-t="rename" id="rename"></button>
+            <button type="button" id="pin"></button>
+            <button type="button" id="archive"></button>
+            <button type="button" data-t="exportChat" id="export"></button>
+        </section>
+    </div>
+    <div id="rename-dialog" class="sak-dialog-backdrop" hidden>
+        <section class="sak-dialog" role="dialog" aria-modal="true" aria-labelledby="rename-heading" tabindex="-1">
+            <header><h2 data-t="rename" id="rename-heading"></h2><button type="button" data-icon="close" data-label="close"></button></header>
+            <form id="rename-form">
+                <label class="sak-dialog-field"><span data-t="renameTitle"></span>
+                    <input id="rename-input" type="text" maxlength="256" autocomplete="off" data-label="renameTitle">
+                </label>
+                <div class="sak-dialog-actions">
+                    <button type="button" id="rename-cancel" data-t="dialogCancel"></button>
+                    <button type="submit" id="rename-save" data-t="dialogSave"></button>
+                </div>
+            </form>
+        </section>
+    </div>
 </div>
 <script th:src="@{/spring-agent-kit/agent.js(v=${jsVersion})}" defer></script>
 </body>
