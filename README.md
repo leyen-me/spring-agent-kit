@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 Spring Agent Kit is not just another model-calling wrapper; it is an Agent toolkit for Spring developers. Add a dependency, write a few lines of configuration, and you get a working Agent inside your existing Spring Boot application, complete with a chat page that follows your app's port, context path and login state — no separate service and no frontend build required.
 
-Current version: `0.1.0`. Published artifacts are available from Maven Central; when working from a source checkout, run `mvn install` from the repository root first to install the modules into your local Maven repository. The first release targets single-instance Spring MVC applications. [Design and acceptance criteria](SPEC.md)
+Current version: `0.2.0`. Published artifacts are available from Maven Central; when working from a source checkout, run `mvn install` from the repository root first to install the modules into your local Maven repository. The first release targets single-instance Spring MVC applications. [Design and acceptance criteria](SPEC.md)
 
 ## Features
 
@@ -31,7 +31,7 @@ Current version: `0.1.0`. Published artifacts are available from Maven Central; 
 <dependency>
     <groupId>io.github.leyen-me</groupId>
     <artifactId>spring-agent-kit-starter-openai</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -154,7 +154,7 @@ The Demo enables its MCP example by default in a single `application.yml` (pure 
 ./agentctl.sh restart
 ```
 
-Starting the Demo with `agentctl.sh restart` automatically enables the Spring AI MCP stdio client and launches the Java stdio MCP server `io.github.springagentkit.demo.mcp.DemoMcpServer` inside the same Demo jar via Spring Boot `PropertiesLauncher`. Agents are defined only once in the base `application.yml`: the default Agent directly lists six `mcp_*` tools, and other Agents such as `writer` inherit the base definition; the corresponding `mcp_*: ALLOW` permissions are also centralized in the same file. The child process uses the current `java.home` by default and `target/spring-agent-kit-demo-0.1.0.jar` relative to the `samples/spring-agent-kit-demo` working directory; override them with `MCP_DEMO_JAVA` and `MCP_DEMO_JAR`. The Demo registers a `McpToolNamePrefixGenerator` bean that prefixes all MCP tools with `mcp_`: the server-side `demo_add(a, b)` is written as `mcp_demo_add` in Agent configuration, and `tools`/`permissions` use that name with `ALLOW` (a pure local addition demo; switch to `ASK` to try permission confirmation). If you connect multiple MCP servers with same-named tools, implement a custom connection-aware `McpToolNamePrefixGenerator` on the host side to avoid collisions.
+Starting the Demo with `agentctl.sh restart` automatically enables the Spring AI MCP stdio client and launches the Java stdio MCP server `io.github.springagentkit.demo.mcp.DemoMcpServer` inside the same Demo jar via Spring Boot `PropertiesLauncher`. Agents are defined only once in the base `application.yml`: the default Agent directly lists six `mcp_*` tools, and other Agents such as `writer` inherit the base definition; the corresponding `mcp_*: ALLOW` permissions are also centralized in the same file. The child process uses the current `java.home` by default and `target/spring-agent-kit-demo-0.2.0.jar` relative to the `samples/spring-agent-kit-demo` working directory; override them with `MCP_DEMO_JAVA` and `MCP_DEMO_JAR`. The Demo registers a `McpToolNamePrefixGenerator` bean that prefixes all MCP tools with `mcp_`: the server-side `demo_add(a, b)` is written as `mcp_demo_add` in Agent configuration, and `tools`/`permissions` use that name with `ALLOW` (a pure local addition demo; switch to `ASK` to try permission confirmation). If you connect multiple MCP servers with same-named tools, implement a custom connection-aware `McpToolNamePrefixGenerator` on the host side to avoid collisions.
 
 The Demo MCP server also demonstrates the async long-running task pattern with these tools (use the `mcp_`-prefixed names in Agent configuration):
 

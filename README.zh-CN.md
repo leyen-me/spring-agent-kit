@@ -6,7 +6,7 @@
 
 Spring Agent Kit 不是又一个模型调用封装，而是一套面向 Spring 开发者的 Agent 套件：加个依赖、写几行配置，就能在已有的 Spring Boot 项目里跑起一个能用的 Agent，并且自带对话页面（跟随应用的端口、上下文路径和登录态，不需要另起服务，也不需要单独写前端）。
 
-当前为 `0.1.0`。正式版本发布到 Maven Central 后可直接引用坐标；在源码检出环境中开发或验证前，请先在仓库根目录运行 `mvn install` 安装模块到本地 Maven 仓库。首版面向单实例 Spring MVC 应用。[设计和验收标准](SPEC.md)
+当前为 `0.2.0`。正式版本发布到 Maven Central 后可直接引用坐标；在源码检出环境中开发或验证前，请先在仓库根目录运行 `mvn install` 安装模块到本地 Maven 仓库。首版面向单实例 Spring MVC 应用。[设计和验收标准](SPEC.md)
 
 ## 特性
 
@@ -31,7 +31,7 @@ Spring Agent Kit 不是又一个模型调用封装，而是一套面向 Spring �
 <dependency>
     <groupId>io.github.leyen-me</groupId>
     <artifactId>spring-agent-kit-starter-openai</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
 </dependency>
 ```
 
@@ -154,7 +154,7 @@ Demo 已在单一 `application.yml` 中默认启用 MCP 示例（纯 Java 实现
 ./agentctl.sh restart
 ```
 
-`agentctl.sh restart` 启动 Demo 时会自动启用 Spring AI MCP stdio 客户端，并通过 Spring Boot `PropertiesLauncher` 启动同一个 Demo jar 中的 Java stdio MCP 服务 `io.github.springagentkit.demo.mcp.DemoMcpServer`。Agent 只在基础 `application.yml` 中定义一次：默认 Agent 直接列出六个 `mcp_*` 工具，`writer` 等其余 Agent 自动沿用基础定义；对应的 `mcp_*: ALLOW` 权限也集中在同一配置文件中。子进程默认使用当前 `java.home` 和相对 `samples/spring-agent-kit-demo` 工作目录的 `target/spring-agent-kit-demo-0.1.0.jar`，可用 `MCP_DEMO_JAVA`、`MCP_DEMO_JAR` 覆盖。Demo 注册了 `McpToolNamePrefixGenerator` Bean，为 MCP 工具统一加上 `mcp_` 前缀：服务端的 `demo_add(a, b)` 在 Agent 配置中写作 `mcp_demo_add`，`tools` 和 `permissions` 也使用该名称，并设置为 `ALLOW`（纯本地加法演示；改成 `ASK` 可体验权限确认）。若同时连接多个 MCP 服务且存在同名工具，可在宿主侧实现自定义 `McpToolNamePrefixGenerator`，结合连接标识生成不同前缀以避免冲突。
+`agentctl.sh restart` 启动 Demo 时会自动启用 Spring AI MCP stdio 客户端，并通过 Spring Boot `PropertiesLauncher` 启动同一个 Demo jar 中的 Java stdio MCP 服务 `io.github.springagentkit.demo.mcp.DemoMcpServer`。Agent 只在基础 `application.yml` 中定义一次：默认 Agent 直接列出六个 `mcp_*` 工具，`writer` 等其余 Agent 自动沿用基础定义；对应的 `mcp_*: ALLOW` 权限也集中在同一配置文件中。子进程默认使用当前 `java.home` 和相对 `samples/spring-agent-kit-demo` 工作目录的 `target/spring-agent-kit-demo-0.2.0.jar`，可用 `MCP_DEMO_JAVA`、`MCP_DEMO_JAR` 覆盖。Demo 注册了 `McpToolNamePrefixGenerator` Bean，为 MCP 工具统一加上 `mcp_` 前缀：服务端的 `demo_add(a, b)` 在 Agent 配置中写作 `mcp_demo_add`，`tools` 和 `permissions` 也使用该名称，并设置为 `ALLOW`（纯本地加法演示；改成 `ASK` 可体验权限确认）。若同时连接多个 MCP 服务且存在同名工具，可在宿主侧实现自定义 `McpToolNamePrefixGenerator`，结合连接标识生成不同前缀以避免冲突。
 
 Demo MCP 服务还演示了异步长任务模式，提供以下工具（Agent 配置中使用带 `mcp_` 前缀的名称）：
 

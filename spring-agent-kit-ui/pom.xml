@@ -7,7 +7,7 @@
     <parent>
         <groupId>io.github.leyen-me</groupId>
         <artifactId>spring-agent-kit</artifactId>
-        <version>0.1.0</version>
+        <version>0.2.0</version>
     </parent>
 
     <artifactId>spring-agent-kit-ui</artifactId>

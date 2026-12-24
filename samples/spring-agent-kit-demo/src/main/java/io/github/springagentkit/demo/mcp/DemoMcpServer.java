@@ -42,7 +42,7 @@ public final class DemoMcpServer {
 				.callHandler((exchange, request) -> call(request))
 				.build();
 		McpServer.sync(transport)
-				.serverInfo("spring-agent-kit-demo-mcp", "0.1.0")
+				.serverInfo("spring-agent-kit-demo-mcp", "0.2.0")
 				.tools(add, submitTaskSpec(tasks), taskStatusSpec(tasks), taskResultSpec(tasks),
 						taskCancelSpec(tasks), waitTaskSpec(tasks))
 				.build();
